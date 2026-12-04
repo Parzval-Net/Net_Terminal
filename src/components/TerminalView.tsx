@@ -319,7 +319,12 @@ export const TerminalView = memo(function TerminalView({ id, session, active, vi
     });
     const fit = new FitAddon();
     term.loadAddon(fit);
-    term.loadAddon(new WebLinksAddon((_e, uri) => openUrl(uri)));
+    // Enlaces detectados en el texto: mismo filtro que OSC 8 (solo http/https).
+    term.loadAddon(
+      new WebLinksAddon((_e, uri) => {
+        if (/^https?:\/\//i.test(uri)) openUrl(uri).catch(() => {});
+      }),
+    );
     term.open(hostRef.current!);
     fit.fit();
     publishTermSize(id, term.cols, term.rows);

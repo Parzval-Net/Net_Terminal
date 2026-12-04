@@ -1677,7 +1677,7 @@ pub(crate) mod testhost {
         }
         fn activity(&self, _: &str, _: &str, _: &str, _: bool) {}
         fn audit(&self, ev: &crate::mcp_audit::Event) {
-            self.audits.lock().unwrap().push(crate::mcp_audit::to_json(ev, chrono::Local::now()));
+            self.audits.lock().unwrap().push(crate::mcp_audit::to_json(ev, jiff::ZonedDateTime::now()));
         }
     }
 }
@@ -2039,7 +2039,7 @@ mod tests {
 
     #[test]
     fn log_tokens_match_how_logs_are_named() {
-        let now = chrono::Local::now();
+        let now = jiff::ZonedDateTime::now();
         for name in ["core-sw01", "Router Core #1", ".oculto", "sw/01:a", "ñandú-01"] {
             let vars = crate::logfile::LogVars { session: name.into(), host: String::new(), folder: String::new() };
             let rendered = crate::logfile::render("{session}", &vars, &now).to_string_lossy().to_lowercase();

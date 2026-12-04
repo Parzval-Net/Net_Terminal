@@ -102,6 +102,9 @@ fn err_text(e: FtpError) -> String {
 fn tls_connector() -> Result<RustlsConnector, String> {
     use rustls_platform_verifier::ConfigVerifierExt;
     if rustls::crypto::CryptoProvider::get_default().is_none() {
+        // rustls 0.23.48 marcó ring obsoleto por no tener algoritmos post-cuánticos; seguimos
+        // usando ring igual que tauri-plugin-updater y suppaftp (sin requerir CMake/NASM).
+        #[allow(deprecated)]
         let _ = rustls::crypto::ring::default_provider().install_default();
     }
     let cfg = rustls::ClientConfig::with_platform_verifier().map_err(|e| e.to_string())?;
@@ -180,7 +183,7 @@ pub(crate) fn parse_entries(lines: &[String]) -> Vec<Entry> {
             name: f.name().to_string(),
             size: f.size() as u64,
             dir: f.is_directory(),
-            date: chrono::DateTime::<chrono::Local>::from(f.modified()).format("%Y-%m-%d %H:%M").to_string(),
+            date: crate::logfile::local_time(f.modified()).strftime("%Y-%m-%d %H:%M").to_string(),
         })
         .collect()
 }

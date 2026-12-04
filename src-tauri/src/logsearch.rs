@@ -103,13 +103,12 @@ pub struct Prepared {
     emit_every: Duration,
 }
 
-fn local_midnight(d: chrono::NaiveDate) -> Option<u64> {
-    let t = d.and_hms_opt(0, 0, 0)?.and_local_timezone(chrono::Local).earliest()?;
-    u64::try_from(t.timestamp()).ok()
+fn local_midnight(d: jiff::civil::Date) -> Option<u64> {
+    crate::logfile::local_secs(d.to_datetime(jiff::civil::Time::midnight()))
 }
 
-fn parse_day(label: &str, s: &str) -> Result<chrono::NaiveDate, String> {
-    chrono::NaiveDate::parse_from_str(s.trim(), "%Y-%m-%d").map_err(|_| format!("Fecha {label} inválida (usa AAAA-MM-DD)"))
+fn parse_day(label: &str, s: &str) -> Result<jiff::civil::Date, String> {
+    jiff::civil::Date::strptime("%Y-%m-%d", s.trim()).map_err(|_| format!("Fecha {label} inválida (usa AAAA-MM-DD)"))
 }
 
 impl SearchParams {
@@ -151,7 +150,7 @@ impl SearchParams {
             None => 0,
         };
         let to = match self.to.as_deref().filter(|s| !s.trim().is_empty()) {
-            Some(s) => local_midnight(parse_day("final", s)?.succ_opt().ok_or("Fecha final fuera de rango")?).ok_or("Fecha final fuera de rango")?,
+            Some(s) => local_midnight(parse_day("final", s)?.tomorrow().ok().ok_or("Fecha final fuera de rango")?).ok_or("Fecha final fuera de rango")?,
             None => u64::MAX,
         };
         if from >= to {
@@ -234,10 +233,9 @@ fn secs(t: SystemTime) -> u64 {
 
 /// Fecha del respaldo según su nombre (AAAA-MM-DD_HHMMSS), si no, la de modificación.
 fn backup_time(name: &str, fallback: u64) -> u64 {
-    chrono::NaiveDateTime::parse_from_str(name.get(..17).unwrap_or(""), "%Y-%m-%d_%H%M%S")
+    jiff::civil::DateTime::strptime("%Y-%m-%d_%H%M%S", name.get(..17).unwrap_or(""))
         .ok()
-        .and_then(|d| d.and_local_timezone(chrono::Local).earliest())
-        .and_then(|t| u64::try_from(t.timestamp()).ok())
+        .and_then(crate::logfile::local_secs)
         .unwrap_or(fallback)
 }
 

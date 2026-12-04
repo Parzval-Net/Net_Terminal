@@ -1,6 +1,5 @@
 use crate::datacrypt as dfs;
 use crate::models::{Session, SessionType};
-use chrono::Utc;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -237,7 +236,7 @@ impl SessionStore {
             platform: None,
             scp: None,
             save_password: None,
-            created_at: Utc::now().to_rfc3339(),
+            created_at: jiff::Timestamp::now().to_string(),
         }]
     }
 
@@ -273,7 +272,7 @@ impl SessionStore {
         let list = &mut inner.sessions;
         if session.id.is_empty() {
             session.id = Uuid::new_v4().to_string();
-            session.created_at = Utc::now().to_rfc3339();
+            session.created_at = jiff::Timestamp::now().to_string();
             list.push(session.clone());
         } else if let Some(idx) = list.iter().position(|s| s.id == session.id) {
             list[idx] = session.clone();
@@ -289,7 +288,7 @@ impl SessionStore {
         let mut inner = self.lock();
         Self::writable(&inner)?;
         let list = &mut inner.sessions;
-        let now = Utc::now().to_rfc3339();
+        let now = jiff::Timestamp::now().to_string();
         for mut s in new {
             s.id = Uuid::new_v4().to_string();
             // Una sesión importada nunca trae contraseña guardada.

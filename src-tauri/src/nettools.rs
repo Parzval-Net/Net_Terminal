@@ -395,7 +395,9 @@ const CF: &str = "https://speed.cloudflare.com";
 /// certificados del almacén del sistema (sirve con proxies corporativos que inspeccionan TLS).
 fn client() -> Result<reqwest::Client, String> {
     // reqwest viene sin proveedor criptográfico: se usa ring, igual que el actualizador.
+    // rustls 0.23.48 lo marcó obsoleto por no tener post-cuántico; se mantiene para no requerir CMake/NASM.
     if rustls::crypto::CryptoProvider::get_default().is_none() {
+        #[allow(deprecated)]
         let _ = rustls::crypto::ring::default_provider().install_default();
     }
     reqwest::Client::builder()
@@ -550,7 +552,7 @@ async fn run_speedtest(app: &AppHandle, job: &str, cancel: &AtomicBool) -> Resul
         "download_mbps": round(percentile(down, 0.9)),
         "upload_mbps": round(percentile(up, 0.9)),
         "server": meta,
-        "ts": chrono::Local::now().to_rfc3339(),
+        "ts": jiff::ZonedDateTime::now().strftime("%Y-%m-%dT%H:%M:%S%.f%:z").to_string(),
     }))
 }
 

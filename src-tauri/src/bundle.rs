@@ -640,7 +640,7 @@ pub fn build_payload(src: Sources<'_>, opts: &ExportOpts, master: Option<&str>) 
         format: PAYLOAD_FORMAT.into(),
         version: u32::from(FORMAT_VERSION),
         app: env!("CARGO_PKG_VERSION").into(),
-        created: chrono::Utc::now().to_rfc3339(),
+        created: jiff::Timestamp::now().to_string(),
         ..Default::default()
     };
     if opts.settings {

@@ -79,7 +79,7 @@ fn sanitize_part(s: &str) -> String {
 
 /// Ruta relativa (dentro de la carpeta de logs) que genera el patrón, sin extensión.
 /// Solo {folder} crea subcarpetas: cualquier "/" o "\" escrito en el patrón se reemplaza.
-pub fn render(pattern: &str, vars: &LogVars, now: &chrono::DateTime<chrono::Local>) -> PathBuf {
+pub fn render(pattern: &str, vars: &LogVars, now: &jiff::ZonedDateTime) -> PathBuf {
     let pattern = if pattern.trim().is_empty() { DEFAULT_PATTERN } else { pattern };
     let mut dirs: Vec<String> = Vec::new();
     let mut name = String::new();
@@ -95,8 +95,8 @@ pub fn render(pattern: &str, vars: &LogVars, now: &chrono::DateTime<chrono::Loca
                 let value = match &rest[1..end] {
                     "session" => Some(sanitize_part(&vars.session)),
                     "host" => Some(sanitize_part(&vars.host)),
-                    "date" => Some(now.format("%Y%m%d").to_string()),
-                    "time" => Some(now.format("%H%M%S").to_string()),
+                    "date" => Some(now.strftime("%Y%m%d").to_string()),
+                    "time" => Some(now.strftime("%H%M%S").to_string()),
                     "folder" => {
                         // Subcarpetas: cada nivel de la carpeta de la sesión, saneado. Lo escrito
                         // antes de {folder} queda como prefijo de la primera.
@@ -169,7 +169,7 @@ fn open_enc(path: &Path, dk: Option<&crate::datacrypt::DataKey>, mode: crate::da
 
 /// Abre (o crea) el archivo de log que corresponde a `now`. Devuelve la ruta y si el archivo
 /// ya tenía contenido (al anexar).
-fn open_log(dir: &Path, opts: &LogOptions, vars: &LogVars, now: &chrono::DateTime<chrono::Local>) -> Result<(LogFile, PathBuf, bool), String> {
+fn open_log(dir: &Path, opts: &LogOptions, vars: &LogVars, now: &jiff::ZonedDateTime) -> Result<(LogFile, PathBuf, bool), String> {
     let rel = render(&opts.pattern, vars, now);
     // Defensa en profundidad: solo componentes normales, nunca "..", raíz ni unidad.
     if !rel.components().all(|c| matches!(c, Component::Normal(_))) {
@@ -249,10 +249,22 @@ pub fn latest(path: PathBuf) -> PathBuf {
 }
 
 /// Medianoche local siguiente al día `date`, en segundos Unix.
-fn midnight_after(date: chrono::NaiveDate) -> Option<u64> {
-    let next = date.succ_opt()?.and_hms_opt(0, 0, 0)?;
-    let t = next.and_local_timezone(chrono::Local).earliest()?;
-    u64::try_from(t.timestamp()).ok()
+fn midnight_after(date: jiff::civil::Date) -> Option<u64> {
+    local_secs(date.tomorrow().ok()?.to_datetime(jiff::civil::Time::midnight()))
+}
+
+/// Fecha y hora civil en la zona horaria del sistema, en segundos Unix. En un cambio de hora
+/// ambiguo se toma la primera ocurrencia (y en un salto, la hora válida siguiente).
+pub(crate) fn local_secs(dt: jiff::civil::DateTime) -> Option<u64> {
+    let t = jiff::tz::TimeZone::system().to_ambiguous_zoned_datetime(dt).earlier().ok()?;
+    u64::try_from(t.timestamp().as_second()).ok()
+}
+
+/// Instante del sistema de archivos en la hora local (si está fuera de rango, la hora actual).
+pub(crate) fn local_time(t: std::time::SystemTime) -> jiff::ZonedDateTime {
+    jiff::Timestamp::try_from(t)
+        .map(|t| t.to_zoned_datetime(jiff::tz::TimeZone::system()))
+        .unwrap_or_else(|_| jiff::ZonedDateTime::now())
 }
 
 fn now_secs() -> u64 {
@@ -328,12 +340,12 @@ impl LogWriter {
     pub fn create(dir: &Path, opts: LogOptions, vars: LogVars) -> Result<Self, String> {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
         let opts = normalize(opts);
-        let now = chrono::Local::now();
+        let now = jiff::ZonedDateTime::now();
         let (file, path, had) = open_log(dir, &opts, &vars, &now)?;
         let mut w = Self::with_file(file, path, dir, opts, vars);
-        w.rotate_at = w.opts.rotate_daily.then(|| midnight_after(now.date_naive())).flatten();
+        w.rotate_at = w.opts.rotate_daily.then(|| midnight_after(now.date())).flatten();
         if had {
-            w.marker(&format!("\n── Sesión iniciada {} ──\n", now.format("%Y-%m-%d %H:%M:%S")));
+            w.marker(&format!("\n── Sesión iniciada {} ──\n", now.strftime("%Y-%m-%d %H:%M:%S")));
         }
         Ok(w)
     }
@@ -351,12 +363,12 @@ impl LogWriter {
             LogFile::Plain(OpenOptions::new().append(true).open(&path).map_err(|e| e.to_string())?)
         };
         let day = modified
-            .map(|t| chrono::DateTime::<chrono::Local>::from(t).date_naive())
-            .unwrap_or_else(|_| chrono::Local::now().date_naive());
+            .map(|t| local_time(t).date())
+            .unwrap_or_else(|_| jiff::ZonedDateTime::now().date());
         let opts = normalize(opts);
         let mut w = Self::with_file(file, path, dir, opts, vars);
         w.rotate_at = w.opts.rotate_daily.then(|| midnight_after(day)).flatten();
-        w.marker(&format!("\n── Reconectado {} ──\n", chrono::Local::now().format("%Y-%m-%d %H:%M:%S")));
+        w.marker(&format!("\n── Reconectado {} ──\n", jiff::ZonedDateTime::now().strftime("%Y-%m-%d %H:%M:%S")));
         Ok(w)
     }
 
@@ -385,7 +397,7 @@ impl LogWriter {
     fn stamp(&mut self) -> &[u8] {
         let secs = now_secs();
         if self.stamp.0 != secs {
-            self.stamp = (secs, chrono::Local::now().format("[%Y-%m-%d %H:%M:%S] ").to_string());
+            self.stamp = (secs, jiff::ZonedDateTime::now().strftime("[%Y-%m-%d %H:%M:%S] ").to_string());
         }
         self.stamp.1.as_bytes()
     }
@@ -402,8 +414,8 @@ impl LogWriter {
         if now_secs() < at {
             return;
         }
-        let now = chrono::Local::now();
-        self.rotate_at = midnight_after(now.date_naive());
+        let now = jiff::ZonedDateTime::now();
+        self.rotate_at = midnight_after(now.date());
         let Ok((file, path, _)) = open_log(&self.dir, &self.opts, &self.vars, &now) else {
             return; // sin espacio o sin permisos: se sigue en el archivo actual
         };
@@ -533,9 +545,9 @@ mod tests {
 
     #[test]
     fn renders_pattern_variables() {
-        let now = chrono::Local::now();
-        let date = now.format("%Y%m%d").to_string();
-        let time = now.format("%H%M%S").to_string();
+        let now = jiff::ZonedDateTime::now();
+        let date = now.strftime("%Y%m%d").to_string();
+        let time = now.strftime("%H%M%S").to_string();
         assert_eq!(render(DEFAULT_PATTERN, &vars(), &now), PathBuf::from(format!("core_sw_01_{date}-{time}")));
         assert_eq!(render("{host}_{date}", &vars(), &now), PathBuf::from(format!("10.0.0.1_{date}")));
         assert_eq!(
@@ -552,7 +564,7 @@ mod tests {
 
     #[test]
     fn pattern_cannot_escape_the_logs_folder() {
-        let now = chrono::Local::now();
+        let now = jiff::ZonedDateTime::now();
         let mut v = vars();
         for p in ["../../etc/passwd", "/etc/passwd", "..\\..\\x", "C:\\x", "{session}/../x"] {
             let r = render(p, &v, &now);
@@ -621,7 +633,7 @@ mod tests {
         let dir = tmp();
         let o = LogOptions { pattern: "{session}".into(), rotate_daily: true, ..Default::default() };
         let mut w = LogWriter::create(&dir, o, vars()).unwrap();
-        let today = chrono::Local::now().format("%Y%m%d").to_string();
+        let today = jiff::ZonedDateTime::now().strftime("%Y%m%d").to_string();
         assert_eq!(w.path().file_name().unwrap().to_string_lossy(), format!("core_sw_01_{today}.log"));
         w.write(b"antes\n");
         // Simula que el archivo es de ayer: con la fecha forzada cambia el nombre.

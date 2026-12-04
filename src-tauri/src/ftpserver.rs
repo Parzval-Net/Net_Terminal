@@ -246,12 +246,12 @@ impl Session {
             if names_only {
                 out.push_str(&format!("{name}\r\n"));
             } else {
-                let date: chrono::DateTime<chrono::Local> = m.modified().map(Into::into).unwrap_or_else(|_| chrono::Local::now());
+                let date = m.modified().map(crate::logfile::local_time).unwrap_or_else(|_| jiff::ZonedDateTime::now());
                 out.push_str(&format!(
                     "{} 1 owner group {:>12} {} {name}\r\n",
                     if m.is_dir() { "drwxr-xr-x" } else { "-rw-r--r--" },
                     m.len(),
-                    date.format("%b %d %H:%M")
+                    date.strftime("%b %d %H:%M")
                 ));
             }
         }
@@ -539,8 +539,12 @@ fn session(ctrl: TcpStream, peer: SocketAddr, cfg: Arc<Config>) {
             },
             "MDTM" => match s.resolve(&arg) {
                 Some((p, _)) if p.is_file() && inside_root(&cfg.root, &p) => {
-                    let t: chrono::DateTime<chrono::Utc> = fs::metadata(&p).and_then(|m| m.modified()).map(Into::into).unwrap_or_else(|_| chrono::Utc::now());
-                    s.reply(213, &t.format("%Y%m%d%H%M%S").to_string())
+                    let t = fs::metadata(&p)
+                        .ok()
+                        .and_then(|m| m.modified().ok())
+                        .and_then(|m| jiff::Timestamp::try_from(m).ok())
+                        .unwrap_or_else(jiff::Timestamp::now);
+                    s.reply(213, &t.strftime("%Y%m%d%H%M%S").to_string())
                 }
                 _ => s.reply(550, "Archivo no encontrado"),
             },

@@ -49,6 +49,10 @@ fn path_for(dir: &Path, name: &str, ext: &str) -> Result<PathBuf, String> {
     if clean.is_empty() {
         return Err("Nombre de nota inválido".into());
     }
+    // La carpeta de datos es portable: CON, NUL, COM1... cuelgan o fallan al abrirse en Windows.
+    if crate::servers::reserved_device_name(clean) {
+        return Err(format!("\"{clean}\" es un nombre reservado en Windows"));
+    }
     Ok(dir.join(format!("{clean}.{ext}")))
 }
 
@@ -482,6 +486,15 @@ impl SecureNotes {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn windows_reserved_names_are_rejected() {
+        let dir = std::env::temp_dir();
+        for n in ["CON", "nul", "Com1", "lpt9", "aux.x"] {
+            assert!(path_for(&dir, n, "md").is_err(), "{n}");
+        }
+        assert!(path_for(&dir, "console", "md").is_ok());
+    }
 
     #[test]
     fn sanitizes_names_and_roundtrips() {

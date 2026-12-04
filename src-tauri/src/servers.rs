@@ -163,10 +163,23 @@ pub fn add_shared(src: &Path, dir: &Path) -> Result<Added, String> {
     Err(format!("Hay demasiados archivos llamados {name} en la carpeta compartida"))
 }
 
+/// Origen de un archivo a compartir por TFTP/HTTP: no puede ser un archivo interno de la carpeta de
+/// datos (bóveda, sesiones, ajustes, notas...) fuera de la propia carpeta compartida, porque al
+/// copiarlo quedaría servido sin autenticación.
+pub fn check_share_source(src: &Path, data_dir: &Path) -> Result<(), String> {
+    let (Ok(real), Ok(data)) = (src.canonicalize(), data_dir.canonicalize()) else { return Ok(()) };
+    if real.starts_with(&data) && !real.starts_with(data.join("tftp")) {
+        return Err("No se puede compartir un archivo interno de la carpeta de datos de NetTerminal".into());
+    }
+    Ok(())
+}
+
 /// Verifica que la ruta real (tras resolver enlaces) siga dentro de `root`.
 pub(crate) fn inside_root(root: &Path, path: &Path) -> bool {
     let Ok(root) = root.canonicalize() else { return false };
-    let target = if path.exists() { path.canonicalize() } else { path.parent().map(|p| p.canonicalize()).unwrap_or(Err(std::io::ErrorKind::NotFound.into())) };
+    // Un enlace colgante (exists() = false) se resuelve igual: canonicalize falla y se rechaza,
+    // en vez de validar solo su carpeta y seguir el enlace al escribir.
+    let target = if path.exists() || path.is_symlink() { path.canonicalize() } else { path.parent().map(|p| p.canonicalize()).unwrap_or(Err(std::io::ErrorKind::NotFound.into())) };
     target.map(|t| t.starts_with(&root)).unwrap_or(false)
 }
 
@@ -500,14 +513,14 @@ fn syslog_loop(sock: UdpSocket, flag: Arc<AtomicBool>, guard: Arc<Guard>, save_d
                 let msg = parse_syslog(&String::from_utf8_lossy(&buf[..n]), peer);
                 let mut notice = None;
                 if let Some(log) = log.as_mut() {
-                    let now = chrono::Local::now();
-                    let line = format!("{} {} <{}.{}> {}", now.format("%H:%M:%S"), msg.src, msg.facility, msg.severity, one_line(&msg.msg));
-                    notice = log.write(&now.format("%Y-%m-%d").to_string(), &line);
+                    let now = jiff::ZonedDateTime::now();
+                    let line = format!("{} {} <{}.{}> {}", now.strftime("%H:%M:%S"), msg.src, msg.facility, msg.severity, one_line(&msg.msg));
+                    notice = log.write(&now.strftime("%Y-%m-%d").to_string(), &line);
                 }
                 batch.push(msg);
                 // Aviso en la vista como mensaje propio (facility 5, syslog interno; severidad 4, warning).
                 if let Some(text) = notice {
-                    batch.push(SyslogMsg { ts: chrono::Utc::now().timestamp_millis(), src: "este PC".into(), severity: 4, facility: 5, msg: text });
+                    batch.push(SyslogMsg { ts: jiff::Timestamp::now().as_millisecond(), src: "este PC".into(), severity: 4, facility: 5, msg: text });
                 }
             }
         }
@@ -604,7 +617,7 @@ pub fn parse_syslog(raw: &str, peer: SocketAddr) -> SyslogMsg {
         .and_then(|(p, rest)| p.parse::<u16>().ok().filter(|p| *p <= 191).map(|p| (p, rest)))
         .unwrap_or((13, raw)); // user.notice por defecto (RFC 3164)
     SyslogMsg {
-        ts: chrono::Utc::now().timestamp_millis(),
+        ts: jiff::Timestamp::now().as_millisecond(),
         src: peer.ip().to_string(),
         severity: (pri & 7) as u8,
         facility: (pri >> 3) as u8,
@@ -755,7 +768,7 @@ fn tftp_session(app: AppHandle, root: PathBuf, allow_write: bool, env: &TftpEnv,
             if let Some(parent) = path.parent() {
                 // Antes de crear carpetas: un enlace simbólico dentro de la carpeta no debe
                 // permitir crearlas fuera de ella.
-                let existing = parent.ancestors().find(|a| a.exists()).unwrap_or(&root);
+                let existing = parent.ancestors().find(|a| a.exists() || a.is_symlink()).unwrap_or(&root);
                 if !inside_root(&root, existing) {
                     return tftp_error(&sock, peer, 2, "Ruta no permitida");
                 }
@@ -1162,6 +1175,39 @@ mod tests {
         fs::remove_dir_all(base).unwrap();
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn dangling_symlink_is_rejected() {
+        let base = std::env::temp_dir().join(format!("nt-dangling-{}", uuid::Uuid::new_v4()));
+        let root = base.join("root");
+        fs::create_dir_all(&root).unwrap();
+        // El destino aún no existe: escribir por el enlace crearía el archivo fuera de la carpeta.
+        std::os::unix::fs::symlink(base.join("fuera.bin"), root.join("x.bin")).unwrap();
+        let p = safe_path(&root, "x.bin").unwrap();
+        assert!(!p.exists() && !inside_root(&root, &p));
+        // Un enlace colgante a una carpeta tampoco sirve de ancestro válido.
+        std::os::unix::fs::symlink(base.join("no-existe"), root.join("dir")).unwrap();
+        let p = safe_path(&root, "dir/nueva/x.bin").unwrap();
+        let existing = p.parent().unwrap().ancestors().find(|a| a.exists() || a.is_symlink()).unwrap();
+        assert!(!inside_root(&root, existing));
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn internal_data_files_cannot_be_shared() {
+        let data = std::env::temp_dir().join(format!("nt-share-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(data.join("tftp")).unwrap();
+        fs::write(data.join("sessions.json"), b"{}").unwrap();
+        fs::write(data.join("tftp").join("fw.bin"), b"x").unwrap();
+        let outside = std::env::temp_dir().join(format!("nt-share-out-{}.bin", uuid::Uuid::new_v4()));
+        fs::write(&outside, b"x").unwrap();
+        assert!(check_share_source(&data.join("sessions.json"), &data).is_err());
+        assert!(check_share_source(&data.join("tftp").join("fw.bin"), &data).is_ok());
+        assert!(check_share_source(&outside, &data).is_ok());
+        fs::remove_dir_all(&data).unwrap();
+        fs::remove_file(&outside).unwrap();
+    }
+
     #[test]
     fn spawn_limited_caps_concurrency() {
         let active = Arc::new(AtomicUsize::new(0));
@@ -1507,7 +1553,7 @@ mod tests {
         let t = std::thread::spawn(move || syslog_loop(sock, f, g, Some(d), move |b| sink.lock().unwrap().extend(b)));
         let client = UdpSocket::bind("127.0.0.1:0").unwrap();
         let day_file = || {
-            let day = chrono::Local::now().format("%Y-%m-%d").to_string();
+            let day = jiff::ZonedDateTime::now().strftime("%Y-%m-%d").to_string();
             fs::read_to_string(dir.join(format!("syslog_{day}.log"))).unwrap_or_default()
         };
         for i in 0..5 {
