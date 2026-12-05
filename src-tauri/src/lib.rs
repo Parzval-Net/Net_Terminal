@@ -992,7 +992,9 @@ fn tftp_files(state: State<'_, AppState>) -> Vec<(String, u64)> {
 /// equipo pueda usar en un comando y sin pisar ni truncar lo que ya está (ver `servers::add_shared`).
 #[tauri::command(async)]
 fn tftp_add(path: String, state: State<'_, AppState>) -> Result<servers::Added, String> {
-    servers::add_shared(std::path::Path::new(&path), &state.data_dir.join("tftp"))
+    let src = std::path::Path::new(&path);
+    servers::check_share_source(src, &state.data_dir)?;
+    servers::add_shared(src, &state.data_dir.join("tftp"))
 }
 
 /// MD5 de un archivo de la carpeta compartida (para verificar firmware en el equipo).
@@ -1070,7 +1072,10 @@ fn app_version() -> &'static str {
 
 /// Guarda un texto (exportaciones de diagramas, tablas) en la ruta elegida por el usuario.
 #[tauri::command(async)]
-fn save_text(dest: String, content: String) -> Result<(), String> {
+fn save_text(dest: String, content: String, state: State<'_, AppState>) -> Result<(), String> {
+    // Exportación en claro (sesiones, perfiles SNMP, diferencias de respaldos): nunca dentro de la
+    // carpeta de datos (la sirven TFTP, HTTP y FTP) ni en una carpeta cifrada.
+    bundle::check_export_dest(std::path::Path::new(&dest), &state.data_dir)?;
     let ok_ext = ["svg", "csv", "md", "mmd", "txt", "json", "drawio", "xml", "html"];
     let ext = std::path::Path::new(&dest)
         .extension()

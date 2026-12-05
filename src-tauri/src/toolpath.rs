@@ -224,6 +224,17 @@ pub struct Found {
 
 static IPERF: Mutex<Option<Found>> = Mutex::new(None);
 
+/// Ruta UNC o de red (\\servidor\recurso, //servidor/recurso, \\?\UNC\...).
+fn is_network_path(p: &str) -> bool {
+    p.starts_with("\\\\") || p.starts_with("//") || p.starts_with("\\/") || p.starts_with("/\\")
+}
+
+/// El archivo elegido debe ser exactamente el ejecutable (`iperf3` / `iperf3.exe`): no un
+/// `iperf3.bat`, `iperf3.cmd` o `iperf3.py` con el mismo nombre base.
+fn custom_name_ok(file: &Path, expected: &str) -> bool {
+    file.file_name().is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case(expected))
+}
+
 /// Busca iperf3: primero `custom` (ruta elegida por el usuario: el ejecutable o su carpeta),
 /// luego el PATH y las carpetas habituales. Solo se recuerda un resultado positivo.
 pub fn find_iperf(custom: Option<&str>) -> Option<Found> {
@@ -232,9 +243,13 @@ pub fn find_iperf(custom: Option<&str>) -> Option<Found> {
     if let Some(c) = custom.map(str::trim).filter(|c| !c.is_empty()) {
         let p = PathBuf::from(c);
         // Solo un ejecutable que se llame iperf3: la ruta viene de un ajuste editable.
-        let file = if p.is_dir() { p.join(&name) } else { p };
-        if file.file_stem().map(|s| s.to_string_lossy().to_lowercase()).as_deref() == Some("iperf3") {
-            candidates.push(file);
+        // Tampoco rutas de red (\\servidor\recurso): ejecutarían un binario remoto y en Windows
+        // enviarían el hash NTLM del usuario al abrirlas.
+        if !is_network_path(c) {
+            let file = if p.is_dir() { p.join(&name) } else { p };
+            if custom_name_ok(&file, &name) {
+                candidates.push(file);
+            }
         }
     }
     candidates.extend(search_dirs("iperf3").into_iter().map(|d| d.join(&name)));
@@ -270,6 +285,20 @@ pub fn iperf_command() -> Option<Command> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn custom_iperf_must_be_the_local_executable() {
+        let name = exe("iperf3");
+        assert!(custom_name_ok(Path::new(&format!("/opt/x/{name}")), &name));
+        assert!(custom_name_ok(Path::new(&format!("/opt/x/{}", name.to_uppercase())), &name));
+        for bad in ["/opt/x/iperf3.bat", "/opt/x/iperf3.cmd", "/opt/x/iperf3.py", "/opt/x/iperf"] {
+            assert!(!custom_name_ok(Path::new(bad), &name), "{bad}");
+        }
+        for unc in ["\\\\srv\\share\\iperf3.exe", "//srv/share/iperf3", "\\\\?\\UNC\\srv\\x"] {
+            assert!(is_network_path(unc), "{unc}");
+        }
+        assert!(!is_network_path("C:\\Tools\\iperf3.exe") && !is_network_path("/usr/bin/iperf3"));
+    }
 
     #[test]
     fn reads_iperf_version_from_any_line() {

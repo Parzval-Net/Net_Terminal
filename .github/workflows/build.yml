@@ -45,9 +45,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 22
+          node-version-file: .nvmrc
           # Sin caché de dependencias: desde v5 la caché de npm se activa sola y false la apaga.
           package-manager-cache: false
       # --ignore-scripts: ningún paquete npm ejecuta código al instalarse (solo fsevents
@@ -59,11 +59,11 @@ jobs:
       - run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libudev-dev libdbus-1-dev pkg-config
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable (2026-10-16)
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable (2026-11-15)
         with:
           toolchain: stable
           components: clippy
-      - run: cargo install cargo-audit --version 0.22.2 --locked
+      - run: cargo install cargo-audit --version 0.23.0 --locked
       - run: cargo audit
         working-directory: src-tauri
       - run: cargo test
@@ -99,13 +99,13 @@ jobs:
 
       # Sin caché de npm ni de cargo: un build que firma no debe restaurar estado de otras
       # ejecuciones (cache poisoning). Los tags no comparten caché entre sí, así que no se pierde velocidad real.
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 22
+          node-version-file: .nvmrc
           # Sin caché de dependencias: desde v5 la caché de npm se activa sola y false la apaga.
           package-manager-cache: false
 
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable (2026-10-16)
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable (2026-11-15)
         with:
           toolchain: stable
           targets: ${{ runner.os == 'macOS' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}

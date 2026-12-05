@@ -1374,7 +1374,7 @@ impl Trap {
     /// Paquete que llegó al puerto de traps pero no se pudo decodificar.
     pub fn invalid(src: SocketAddr, error: String) -> Self {
         Trap {
-            ts: chrono::Utc::now().timestamp_millis(),
+            ts: jiff::Timestamp::now().as_millisecond(),
             src: src.ip().to_string(),
             version: "?",
             kind: "invalid",
@@ -1402,7 +1402,7 @@ fn trap_from_pdu(p: Pdu, src: &SocketAddr, version: &'static str) -> Trap {
         }
     }
     Trap {
-        ts: chrono::Utc::now().timestamp_millis(),
+        ts: jiff::Timestamp::now().as_millisecond(),
         src: src.ip().to_string(),
         version,
         kind: if p.kind == PDU_INFORM { "inform" } else { "trap" },
@@ -1430,7 +1430,7 @@ pub fn decode_trap(buf: &[u8], src: SocketAddr, usm: Option<&mut TrapUsm>) -> Re
                 vbs.extend(rows(&t.vbs));
                 Ok((
                     Trap {
-                        ts: chrono::Utc::now().timestamp_millis(),
+                        ts: jiff::Timestamp::now().as_millisecond(),
                         src: src.ip().to_string(),
                         version: "v1",
                         kind: "v1",
@@ -1472,7 +1472,7 @@ pub fn decode_trap(buf: &[u8], src: SocketAddr, usm: Option<&mut TrapUsm>) -> Re
             }
             let engine = hex(&m.engine_id[..m.engine_id.len().min(32)], "");
             let opaque = |note: String| Trap {
-                ts: chrono::Utc::now().timestamp_millis(),
+                ts: jiff::Timestamp::now().as_millisecond(),
                 src: src.ip().to_string(),
                 version: "v3",
                 kind: "trap",

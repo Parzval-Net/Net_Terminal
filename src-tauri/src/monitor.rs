@@ -55,7 +55,7 @@ impl Monitor {
                 }
                 let _ = app.emit(
                     "monitor-sample",
-                    Sample { id: cfg.id.clone(), ts: chrono::Utc::now().timestamp_millis(), ok, rtt, error },
+                    Sample { id: cfg.id.clone(), ts: jiff::Timestamp::now().as_millisecond(), ok, rtt, error },
                 );
                 // Duerme el resto del intervalo en tramos cortos para detenerse rápido.
                 while start.elapsed() < interval && flag.load(Ordering::SeqCst) {

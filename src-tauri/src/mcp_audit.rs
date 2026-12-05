@@ -77,10 +77,10 @@ pub struct Event<'a> {
     pub decision: &'a str,
 }
 
-pub fn to_json(ev: &Event, now: chrono::DateTime<chrono::Local>) -> Value {
+pub fn to_json(ev: &Event, now: jiff::ZonedDateTime) -> Value {
     let opt = |v: Option<&str>| v.map(|s| Value::String(clean(s, MAX_FIELD))).unwrap_or(Value::Null);
     json!({
-        "ts": now.to_rfc3339_opts(chrono::SecondsFormat::Secs, false),
+        "ts": now.strftime("%Y-%m-%dT%H:%M:%S%:z").to_string(),
         "client": clean(ev.client, 64),
         "clientVersion": clean(ev.client_version, 32),
         "tool": clean(ev.tool, 64),
@@ -134,7 +134,7 @@ fn rotate_if_needed(dir: &Path, max: u64) {
 
 /// Agrega un evento. Los errores se devuelven, pero quien llama no debe fallar por ellos.
 pub fn append(data_dir: &Path, ev: &Event) -> Result<(), String> {
-    append_with(&dir(data_dir), &to_json(ev, chrono::Local::now()), MAX_BYTES)
+    append_with(&dir(data_dir), &to_json(ev, jiff::ZonedDateTime::now()), MAX_BYTES)
 }
 
 fn append_with(dir: &Path, ev: &Value, max: u64) -> Result<(), String> {
@@ -167,7 +167,7 @@ pub fn is_read(ev: &Event) -> bool {
 
 /// Agrega un evento de lectura en su archivo aparte (mismo formato, tope y permisos).
 pub fn append_read(data_dir: &Path, ev: &Event) -> Result<(), String> {
-    append_with(&dir(data_dir).join(READS_DIR), &to_json(ev, chrono::Local::now()), MAX_BYTES)
+    append_with(&dir(data_dir).join(READS_DIR), &to_json(ev, jiff::ZonedDateTime::now()), MAX_BYTES)
 }
 
 /// Últimos `n` eventos (el más reciente al final), leyendo el archivo actual y, si hace falta,
@@ -247,7 +247,7 @@ mod tests {
 
     #[test]
     fn event_masks_secrets_and_cleans_client() {
-        let v = to_json(&ev(Some("username admin secret 0 Sup3rS3creta\nshow run | i ftp://nt:clave123@10.0.0.5/x"), "aprobado"), chrono::Local::now());
+        let v = to_json(&ev(Some("username admin secret 0 Sup3rS3creta\nshow run | i ftp://nt:clave123@10.0.0.5/x"), "aprobado"), jiff::ZonedDateTime::now());
         let s = v.to_string();
         assert!(!s.contains("Sup3rS3creta") && !s.contains("clave123"), "{s}");
         assert!(s.contains("****"));
@@ -256,14 +256,14 @@ mod tests {
         assert_eq!(v["risk"], "read");
         // Comando largo acotado.
         let long = "x".repeat(5000);
-        let v = to_json(&ev(Some(&long), "rechazado"), chrono::Local::now());
+        let v = to_json(&ev(Some(&long), "rechazado"), jiff::ZonedDateTime::now());
         assert!(v["command"].as_str().unwrap().chars().count() <= MAX_COMMAND + 1);
     }
 
     #[test]
     fn append_rotates_keeps_and_tails() {
         let d = tmp("rot");
-        let line = to_json(&ev(Some("show clock"), "lectura"), chrono::Local::now());
+        let line = to_json(&ev(Some("show clock"), "lectura"), jiff::ZonedDateTime::now());
         for _ in 0..200 {
             append_with(&d, &line, 2048).unwrap();
         }
@@ -302,7 +302,7 @@ mod tests {
         let mut read = ev(None, "lectura");
         read.tool = "read_output";
         assert!(is_read(&read) && is_read(&ev(None, "error")));
-        let line = to_json(&read, chrono::Local::now());
+        let line = to_json(&read, jiff::ZonedDateTime::now());
         let reads = dir(&data).join(READS_DIR);
         for _ in 0..3000 {
             append_with(&reads, &line, 4096).unwrap();
@@ -324,7 +324,7 @@ mod tests {
         let target = d.join("victima.txt");
         fs::write(&target, "original").unwrap();
         std::os::unix::fs::symlink(&target, d.join(FILE)).unwrap();
-        let line = to_json(&ev(None, "lectura"), chrono::Local::now());
+        let line = to_json(&ev(None, "lectura"), jiff::ZonedDateTime::now());
         assert!(append_with(&d, &line, MAX_BYTES).is_err());
         assert_eq!(fs::read_to_string(&target).unwrap(), "original");
         let _ = fs::remove_dir_all(&d);

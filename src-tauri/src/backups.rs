@@ -41,6 +41,10 @@ pub fn sanitize_device(name: &str) -> Result<String, String> {
     if clean.is_empty() {
         return Err("Nombre de equipo inválido".into());
     }
+    // La carpeta de datos es portable: CON, NUL, COM1... no se pueden crear en Windows.
+    if crate::servers::reserved_device_name(&clean) {
+        return Ok(format!("_{clean}"));
+    }
     Ok(clean)
 }
 
@@ -318,7 +322,7 @@ pub fn save(data_dir: &Path, device: &str, content: &str, masked: bool) -> Resul
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     crate::session_store::restrict(&base);
     crate::session_store::restrict(&dir);
-    let stamp = chrono::Local::now().format("%Y-%m-%d_%H%M%S").to_string();
+    let stamp = jiff::ZonedDateTime::now().strftime("%Y-%m-%d_%H%M%S").to_string();
     let mut name = format!("{stamp}.txt");
     let mut n = 2;
     while dfs::exists(&dir.join(&name)) {
@@ -445,6 +449,13 @@ pub fn read(data_dir: &Path, device: &str, file: &str) -> Result<String, String>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn device_names_reserved_in_windows_get_a_prefix() {
+        assert_eq!(sanitize_device("CON").unwrap(), "_CON");
+        assert_eq!(sanitize_device("nul.lab").unwrap(), "_nul.lab");
+        assert_eq!(sanitize_device("core-sw01").unwrap(), "core-sw01");
+    }
 
     #[test]
     fn secret_marks_detect_changes_without_storing_secrets() {

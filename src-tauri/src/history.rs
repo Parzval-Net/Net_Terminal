@@ -158,7 +158,7 @@ pub fn cmd_add(dir: &Path, key: &str, cmd: &str) -> Result<bool, String> {
     let mut file: CmdFile = load(&path);
     let list = file.devices.entry(key).or_default();
     list.retain(|e| e.cmd != cmd);
-    list.insert(0, CmdEntry { cmd: cmd.to_string(), ts: chrono::Utc::now().timestamp_millis() });
+    list.insert(0, CmdEntry { cmd: cmd.to_string(), ts: jiff::Timestamp::now().as_millisecond() });
     list.truncate(CMD_PER_DEVICE);
     // Tope de equipos: se descartan los usados hace más tiempo.
     if file.devices.len() > MAX_DEVICES {

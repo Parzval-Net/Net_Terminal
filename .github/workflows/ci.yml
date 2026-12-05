@@ -25,7 +25,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
           # Sin caché de dependencias: desde v5 la caché de npm se activa sola y false la apaga.
@@ -47,13 +47,34 @@ jobs:
       - run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libudev-dev libdbus-1-dev pkg-config
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable (2026-10-16)
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable (2026-11-15)
         with:
           toolchain: stable
           components: clippy
       - run: cargo test
         working-directory: src-tauri
       - run: cargo clippy --all-targets -- -D warnings
+        working-directory: src-tauri
+
+  # Avisos de seguridad (npm y RustSec) en cada PR y push a main, no solo al publicar un tag:
+  # mismos umbrales que el job audit de build.yml, para enterarse antes de cortar un release.
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      # Solo el lockfile: npm audit no necesita instalar ni ejecutar nada.
+      - run: npm audit --audit-level=high
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable (2026-11-15)
+        with:
+          toolchain: stable
+      - run: cargo install cargo-audit --version 0.23.0 --locked
+      - run: cargo audit
         working-directory: src-tauri
 
   # Presupuestos de rendimiento (scripts/perf/perf.mjs): fluidez, tiempo hasta ver el contenido,
@@ -65,13 +86,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
           package-manager-cache: false
       - run: npm ci --ignore-scripts
       # Playwright solo para esta prueba (no es dependencia de la app), en versión fija.
-      - run: npm i --no-save --ignore-scripts playwright@1.63.0 && npx playwright install --with-deps chromium
+      - run: npm i --no-save --ignore-scripts playwright@1.65.2 && npx playwright install --with-deps chromium
       - run: npm run perf
         env:
           SLACK: "1.5"

@@ -1,10 +1,5 @@
 # Avisos de cargo audit revisados y aceptados. Revisar en cada actualización de dependencias.
 [advisories]
-ignore = [
-    # zip 4.x dentro de tauri-plugin-updater: solo descomprime en Windows un paquete .zip de
-    # actualización, después de verificar su firma con nuestra clave. Publicamos el instalador
-    # .exe directo (sin zip), así que ese camino no se ejecuta. Nuestro código usa zip 9.
-    "RUSTSEC-2026-0367",
-    "RUSTSEC-2026-0368",
-    "RUSTSEC-2026-0369",
-]
+# Sin avisos ignorados: los de zip 4.x (RUSTSEC-2026-0367/0368/0369, dentro de versiones antiguas
+# de tauri-plugin-updater) ya no aplican; Cargo.lock solo trae zip 9.
+ignore = []

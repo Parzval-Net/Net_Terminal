@@ -71,6 +71,7 @@ pub fn export(data: &Path, id: &str, dest: &str) -> Result<(), String> {
     if !dest.to_lowercase().ends_with(".json") {
         return Err("El archivo debe terminar en .json".into());
     }
+    crate::bundle::check_export_dest(Path::new(dest), data)?;
     fs::copy(dir(data).join(format!("{id}.json")), dest).map(|_| ()).map_err(|e| e.to_string())
 }
 
@@ -116,5 +117,20 @@ mod tests {
         delete(&data, "mi-pack").unwrap();
         assert!(list(&data).is_empty());
         let _ = fs::remove_dir_all(data);
+    }
+
+    #[test]
+    fn export_rejects_data_dir() {
+        let base = std::env::temp_dir().join(format!("nt-packs-exp-{}", uuid::Uuid::new_v4()));
+        let data = base.join("data");
+        let outside = base.join("fuera");
+        fs::create_dir_all(&outside).unwrap();
+        let pack = serde_json::json!({"id": "mi-pack", "name": "Mi pack", "commands": []});
+        save(&data, &pack).unwrap();
+        assert!(export(&data, "mi-pack", data.join("copia.json").to_str().unwrap()).is_err());
+        let dest = outside.join("copia.json");
+        export(&data, "mi-pack", dest.to_str().unwrap()).unwrap();
+        assert!(dest.is_file());
+        let _ = fs::remove_dir_all(base);
     }
 }
