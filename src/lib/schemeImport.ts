@@ -333,19 +333,45 @@ const BASE16: Record<string, ColorKey[]> = {
   base02: ["selectionBackground"],
 };
 
+/**
+ * Valor de una línea `clave: valor` de YAML simple: entre comillas (seguido solo de espacios o un comentario),
+ * un color `#rrggbb` o `rrggbb`, o el texto hasta el primer `#` (comentario). Recorrido lineal, sin
+ * expresiones regulares con retroceso (antes una línea con espacios, `#` y U+2028 tomaba segundos).
+ */
+function yamlValue(rest: string): string {
+  const s = rest.trim();
+  const q = s[0];
+  if (q === '"' || q === "'") {
+    const end = s.indexOf(q, 1);
+    if (end > 0) {
+      const tail = s.slice(end + 1).trimStart();
+      if (tail === "" || tail[0] === "#") return s.slice(1, end);
+    }
+  }
+  const hex = /^#?[0-9a-f]{6}/i.exec(s);
+  if (hex) {
+    const tail = s.slice(hex[0].length);
+    const after = tail.trimStart();
+    if (tail === "" || (after !== tail && (after === "" || after[0] === "#"))) return hex[0];
+  }
+  const hash = s.indexOf("#");
+  return (hash < 0 ? s : s.slice(0, hash)).trimEnd();
+}
+
 function fromBase16(text: string, hint: string): ImportedScheme[] {
   const lines = text.split(/\r?\n/);
   if (lines.length > MAX_LINES) fail("El archivo tiene demasiadas líneas");
   const vals = new Map<string, string>();
   let name = "";
   let variant = "";
-  const re = /^\s*(base0[0-9a-f]|scheme|name|variant)\s*:\s*(?:"([^"\n]*)"|'([^'\n]*)'|(#?[0-9a-f]{6})\b|([^#\n]*?))\s*(?:#.*)?$/i;
+  // Solo la clave va por expresión regular (sin cuantificadores que compitan); el valor se separa en código.
+  const keyRe = /^\s*(base0[0-9a-f]|scheme|name|variant)\s*:/i;
   for (const line of lines) {
     if (line.length > MAX_LINE || /^\s*#/.test(line)) continue;
-    const m = re.exec(line);
+    const m = keyRe.exec(line);
     if (!m) continue;
     const key = m[1].toLowerCase();
-    const v = m[2] ?? m[3] ?? m[4] ?? m[5] ?? "";
+    const v = yamlValue(line.slice(m[0].length));
     if (key === "scheme" || key === "name") name ||= v;
     else if (key === "variant") variant = v.toLowerCase();
     else vals.set(key.replace(/base0([a-f])/, (_, c: string) => `base0${c.toUpperCase()}`), v);
