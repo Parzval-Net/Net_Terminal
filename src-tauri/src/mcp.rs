@@ -149,6 +149,10 @@ pub enum VerdictKind {
     TimedOut,
     /// Demasiadas aprobaciones pendientes.
     Busy,
+    /// La ventana de consultas de la interfaz aprobó algo que Rust no admite sin diálogo (cliente sin
+    /// clave, otra herramienta, varias líneas o riesgo distinto de `read`): se rechaza. No hubo una
+    /// decisión del usuario, así que se audita aparte (`ventana_invalida`, archivo de lecturas).
+    WindowRefused,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -183,6 +187,8 @@ pub struct McpServer {
     approvals: Mutex<HashMap<String, Pending>>,
     queries: Mutex<HashMap<String, Sender<Value>>>,
     clients: Mutex<HashMap<String, (Client, Instant)>>,
+    /// Cambios enviados sin diálogo en la última hora (tope `mcp_audit::UNAPPROVED_PER_HOUR`).
+    unapproved: Mutex<crate::mcp_audit::Budget>,
 }
 
 #[derive(Serialize, Clone)]
@@ -267,7 +273,7 @@ impl McpServer {
                 (false, _) => VerdictKind::Rejected,
                 (true, false) => VerdictKind::Approved,
                 (true, true) if window_ok() => VerdictKind::AutoWindow,
-                (true, true) => VerdictKind::Rejected,
+                (true, true) => VerdictKind::WindowRefused,
             };
             let _ = p.tx.send(Verdict { kind, risk });
         }
@@ -872,6 +878,12 @@ impl Host for AppHost {
         self.state().mcp.ask(&self.app, req)
     }
 
+    fn unapproved_ok(&self) -> bool {
+        let state = self.state();
+        let mut b = state.mcp.unapproved.lock().unwrap_or_else(|e| e.into_inner());
+        b.take(Instant::now(), crate::mcp_audit::UNAPPROVED_PER_HOUR, Duration::from_secs(3600))
+    }
+
     fn send(&self, id: &str, data: &str, wait: Duration) -> Result<String, String> {
         let conns = &self.state().conns;
         let rx = conns.tap(id).ok_or("Conexión no encontrada")?;
@@ -1449,20 +1461,20 @@ mod tests {
         let srv = Arc::new(McpServer::default());
         let known = Client { key: "k".into(), name: "A".into(), version: String::new() };
         let anon = Client::anonymous();
-        assert_eq!(decide_round(&srv, &anon, "run_command", "show clock", true, true, Some("read")).kind, VerdictKind::Rejected);
+        assert_eq!(decide_round(&srv, &anon, "run_command", "show clock", true, true, Some("read")).kind, VerdictKind::WindowRefused);
         assert_eq!(decide_round(&srv, &anon, "run_command", "show clock", true, false, Some("read")).kind, VerdictKind::Approved, "el usuario sí puede aprobar");
         assert_eq!(decide_round(&srv, &known, "run_command", "show clock", true, true, Some("read")).kind, VerdictKind::AutoWindow);
         let ok = "show clock\nshow version\nshow ip interface brief";
         assert_eq!(decide_round(&srv, &known, "run_commands", ok, true, true, Some("read")).kind, VerdictKind::AutoWindow);
-        assert_eq!(decide_round(&srv, &anon, "run_commands", ok, true, true, Some("read")).kind, VerdictKind::Rejected);
+        assert_eq!(decide_round(&srv, &anon, "run_commands", ok, true, true, Some("read")).kind, VerdictKind::WindowRefused);
         let long = format!("show clock\nshow {}", "x".repeat(AUTO_MAX_CHARS));
         let many = ["show clock"; mcp_tools::MAX_BATCH + 1].join("\n");
         for bad in ["show clock\nshow\tversion", long.as_str(), many.as_str(), "show clock\n", "show clock\n\nshow version"] {
-            assert_eq!(decide_round(&srv, &known, "run_commands", bad, true, true, Some("read")).kind, VerdictKind::Rejected, "{bad:?}");
+            assert_eq!(decide_round(&srv, &known, "run_commands", bad, true, true, Some("read")).kind, VerdictKind::WindowRefused, "{bad:?}");
         }
-        assert_eq!(decide_round(&srv, &known, "run_commands", ok, true, true, Some("change")).kind, VerdictKind::Rejected);
+        assert_eq!(decide_round(&srv, &known, "run_commands", ok, true, true, Some("change")).kind, VerdictKind::WindowRefused);
         // Varias líneas en run_command o send_command siguen sin ventana.
-        assert_eq!(decide_round(&srv, &known, "send_command", ok, true, true, Some("read")).kind, VerdictKind::Rejected);
+        assert_eq!(decide_round(&srv, &known, "send_command", ok, true, true, Some("read")).kind, VerdictKind::WindowRefused);
         assert!(srv.approvals.lock().unwrap().is_empty());
     }
 
@@ -1474,14 +1486,14 @@ mod tests {
         let known = Client { key: "k".into(), name: "A".into(), version: String::new() };
         let ok = "show cdp neighbors detail\nshow lldp neighbors detail";
         for tool in [mcp_tools::LAB_TOOL, mcp_tools::DISCOVER_TOOL] {
-            assert_eq!(decide_round(&srv, &known, tool, ok, true, true, Some("read")).kind, VerdictKind::Rejected, "{tool}");
-            assert_eq!(decide_round(&srv, &known, tool, "show clock", true, true, Some("read")).kind, VerdictKind::Rejected, "{tool}");
+            assert_eq!(decide_round(&srv, &known, tool, ok, true, true, Some("read")).kind, VerdictKind::WindowRefused, "{tool}");
+            assert_eq!(decide_round(&srv, &known, tool, "show clock", true, true, Some("read")).kind, VerdictKind::WindowRefused, "{tool}");
             assert_eq!(decide_round(&srv, &known, tool, ok, true, false, Some("read")).kind, VerdictKind::Approved, "{tool}: el usuario sí puede aprobar");
         }
         // run_commands conserva la ventana.
         assert_eq!(decide_round(&srv, &known, mcp_tools::BATCH_TOOL, ok, true, true, Some("read")).kind, VerdictKind::AutoWindow);
         for tool in [mcp_tools::NOTE_CREATE_TOOL, mcp_tools::NOTE_APPEND_TOOL, "open_session", "otra"] {
-            assert_eq!(decide_round(&srv, &known, tool, "show clock", true, true, Some("read")).kind, VerdictKind::Rejected, "{tool}");
+            assert_eq!(decide_round(&srv, &known, tool, "show clock", true, true, Some("read")).kind, VerdictKind::WindowRefused, "{tool}");
             assert_eq!(decide_round(&srv, &known, tool, "show clock", true, false, None).kind, VerdictKind::Approved, "{tool}: el usuario sí puede aprobar");
         }
     }
@@ -1711,9 +1723,9 @@ mod tests {
             ("reload", true, false, Some("disruptive"), VerdictKind::Approved),
             ("show clock", true, true, Some("read"), VerdictKind::AutoWindow),
             // La ventana solo vale para `read`, una línea, sin tabuladores y dentro del tope.
-            ("conf t", true, true, Some("change"), VerdictKind::Rejected),
-            ("show a\nshow b", true, true, Some("read"), VerdictKind::Rejected),
-            ("show\tclock", true, true, Some("read"), VerdictKind::Rejected),
+            ("conf t", true, true, Some("change"), VerdictKind::WindowRefused),
+            ("show a\nshow b", true, true, Some("read"), VerdictKind::WindowRefused),
+            ("show\tclock", true, true, Some("read"), VerdictKind::WindowRefused),
         ];
         for (detail, approved, auto, risk, want) in cases {
             events.lock().unwrap().clear();

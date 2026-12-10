@@ -123,6 +123,9 @@ pub trait Host {
     fn history(&self, id: &str, max: usize) -> Option<String>;
     /// Un script tiene tomada la conexión.
     fn busy(&self, id: &str) -> bool;
+    /// Queda cupo para enviar un cambio sin diálogo (política «Aprobar cada comando» apagada); si no,
+    /// se pregunta. Acota lo que el registro principal de auditoría crece sin decisión del usuario.
+    fn unapproved_ok(&self) -> bool;
     fn data_dir(&self) -> PathBuf;
     fn logs_dir(&self) -> PathBuf;
     fn notes_dir(&self) -> PathBuf;
@@ -1141,8 +1144,8 @@ fn gate(ctx: &Ctx, host: &dyn Host, tool: &str, info: &ConnInfo, session: &Sessi
 }
 
 /// `gate` con el texto extra del diálogo (`subject`) y, con `always`, aprobación aunque la política
-/// «Aprobar cada comando» esté apagada (las acciones de agentes nunca se envían sin preguntar; la
-/// ventana de consultas sigue valiendo si todas las líneas califican).
+/// «Aprobar cada comando» esté apagada (las acciones de agentes nunca se envían sin preguntar). La
+/// ventana de consultas no aprueba procedimientos ni descubrimientos: Rust la rechaza (`window_lines`).
 #[allow(clippy::too_many_arguments)]
 fn gate_with(ctx: &Ctx, host: &dyn Host, tool: &str, info: &ConnInfo, session: &Session, command: &str, subject: Option<&str>, always: bool) -> Result<Option<String>, String> {
     let deny = |decision: &str, risk: Option<&str>, msg: String| {
@@ -1162,7 +1165,9 @@ fn gate_with(ctx: &Ctx, host: &dyn Host, tool: &str, info: &ConnInfo, session: &
         let risk = host.query_ui("risk", json!({ "command": command })).and_then(|v| v.as_str().map(str::to_string));
         // Sin la política igual se pregunta lo que puede cortar servicio, como en scripts, difusión
         // y Notas; también si la interfaz no clasificó el comando (no se sabe qué riesgo tiene).
-        if matches!(risk.as_deref(), Some("read" | "change")) {
+        // Una consulta va al archivo de lecturas; un cambio, al registro principal, con tope por hora
+        // (pasado el tope se pregunta: miles de cambios sin diálogo no rotan fuera lo aprobado).
+        if risk.as_deref() == Some("read") || (risk.as_deref() == Some("change") && host.unapproved_ok()) {
             audit(ctx, host, tool, Some(&info.id), Some(&info.name), Some(command), risk.as_deref(), "sin_aprobacion");
             return Ok(risk);
         }
@@ -1181,6 +1186,7 @@ fn gate_with(ctx: &Ctx, host: &dyn Host, tool: &str, info: &ConnInfo, session: &
         VerdictKind::Rejected => deny("rechazado", risk, "El usuario rechazó la ejecución".into()),
         VerdictKind::TimedOut => deny("tiempo_agotado", risk, "Nadie aprobó la ejecución a tiempo (2 minutos): se rechazó".into()),
         VerdictKind::Busy => deny("bloqueado", None, "Hay demasiadas solicitudes esperando aprobación; reintenta después".into()),
+        VerdictKind::WindowRefused => deny("ventana_invalida", risk, "La ventana de consultas no puede aprobar esta solicitud: se rechazó".into()),
     }
 }
 
@@ -1334,7 +1340,8 @@ fn open_session(ctx: &Ctx, host: &dyn Host, a: &Args) -> Result<Out, String> {
         VerdictKind::TimedOut => "tiempo_agotado",
         VerdictKind::Busy => "bloqueado",
         // La ventana de consultas nunca abre sesiones.
-        VerdictKind::Rejected | VerdictKind::AutoWindow => "rechazado",
+        VerdictKind::Rejected => "rechazado",
+        VerdictKind::AutoWindow | VerdictKind::WindowRefused => "ventana_invalida",
     };
     audit(ctx, host, "open_session", None, Some(&session.name), None, None, decision);
     if decision != "aprobado" {
@@ -1742,7 +1749,8 @@ fn claim_tab<'a>(ctx: &Ctx, host: &'a dyn Host, tool: &str, info: &ConnInfo, pur
     match err {
         None => Ok(claim),
         Some(e) => {
-            audit(ctx, host, tool, Some(&info.id), Some(&info.name), Some(&format!("no se envió: {e}")), None, "error");
+            // Hubo aprobación del usuario: queda en el registro principal.
+            audit(ctx, host, tool, Some(&info.id), Some(&info.name), Some(&format!("no se envió: {e}")), None, "no_enviado");
             Err(e)
         }
     }
@@ -1895,7 +1903,8 @@ fn note_gate(ctx: &Ctx, host: &dyn Host, tool: &str, name: &str, text: &str, sub
         VerdictKind::TimedOut => "tiempo_agotado",
         VerdictKind::Busy => "bloqueado",
         // La ventana de consultas nunca escribe notas.
-        VerdictKind::Rejected | VerdictKind::AutoWindow => "rechazado",
+        VerdictKind::Rejected => "rechazado",
+        VerdictKind::AutoWindow | VerdictKind::WindowRefused => "ventana_invalida",
     };
     audit(ctx, host, tool, None, Some(name), Some(text), None, decision);
     match decision {
@@ -2238,6 +2247,8 @@ pub(crate) mod testhost {
         pub conns: Vec<(ConnInfo, Session)>,
         pub history: HashMap<String, String>,
         pub busy: Vec<String>,
+        /// Cambios que aún puede enviar sin diálogo (tope por hora simulado).
+        pub unapproved_left: Mutex<usize>,
         pub verdict: Mutex<Verdict>,
         pub asked: Mutex<Vec<(String, String)>>,
         pub sent: Mutex<Vec<(String, String)>>,
@@ -2361,6 +2372,7 @@ pub(crate) mod testhost {
                 conns,
                 history,
                 busy: vec![],
+                unapproved_left: Mutex::new(usize::MAX),
                 verdict: Mutex::new(Verdict { kind: VerdictKind::Approved, risk: Some("read".into()) }),
                 asked: Mutex::new(vec![]),
                 sent: Mutex::new(vec![]),
@@ -2399,6 +2411,14 @@ pub(crate) mod testhost {
         }
         fn busy(&self, id: &str) -> bool {
             self.busy.iter().any(|b| b == id)
+        }
+        fn unapproved_ok(&self) -> bool {
+            let mut n = self.unapproved_left.lock().unwrap();
+            if *n == 0 {
+                return false;
+            }
+            *n -= 1;
+            true
         }
         fn data_dir(&self) -> PathBuf {
             self.dir.clone()
@@ -2911,6 +2931,25 @@ mod tests {
         let _ = std::fs::remove_dir_all(&outside);
     }
 
+    /// N1: con «Aprobar cada comando» apagado, los cambios sin diálogo tienen tope; pasado, se pregunta.
+    #[test]
+    fn unapproved_changes_are_capped_then_asked() {
+        let mut h = FakeHost::new();
+        h.risk = "change";
+        *h.unapproved_left.lock().unwrap() = 1;
+        let lax = McpConfig { require_approval: false, ..cfg() };
+        call_ok(&lax, &h, "run_command", json!({ "connection_id": "t1#1", "command": "vlan 20" }));
+        assert!(h.asked.lock().unwrap().is_empty());
+        assert_eq!(h.audits.lock().unwrap().last().unwrap()["decision"], "sin_aprobacion");
+        call_ok(&lax, &h, "run_command", json!({ "connection_id": "t1#1", "command": "vlan 21" }));
+        assert_eq!(h.asked.lock().unwrap().len(), 1, "agotado el tope, se pregunta");
+        assert_eq!(h.audits.lock().unwrap().last().unwrap()["decision"], "aprobado");
+        // Las consultas no gastan el tope (van al archivo de lecturas).
+        h.risk = "read";
+        call_ok(&lax, &h, "run_command", json!({ "connection_id": "t1#1", "command": "show clock" }));
+        assert_eq!(h.asked.lock().unwrap().len(), 1);
+    }
+
     #[test]
     fn local_terminal_always_asks_even_without_policy() {
         let h = FakeHost::new();
@@ -3267,6 +3306,9 @@ mod tests {
         }
         fn busy(&self, id: &str) -> bool {
             self.0.busy(id)
+        }
+        fn unapproved_ok(&self) -> bool {
+            self.0.unapproved_ok()
         }
         fn data_dir(&self) -> PathBuf {
             self.0.data_dir()
@@ -3742,7 +3784,7 @@ mod tests {
                 assert!(e.contains("no se envió nada") || e.contains("CLI Lab"), "{tool}: {e}");
                 assert!(h.sent.lock().unwrap().is_empty(), "{tool}: sin toma no se envía nada");
                 assert_eq!(tokens(&h, "tab_claim"), tokens(&h, "tab_release"), "{tool}: se libera aunque la toma falle o venza");
-                assert_eq!(h.audits.lock().unwrap().last().unwrap()["decision"], "error");
+                assert_eq!(h.audits.lock().unwrap().last().unwrap()["decision"], "no_enviado");
             }
         }
     }

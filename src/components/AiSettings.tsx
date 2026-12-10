@@ -28,6 +28,8 @@ const DECISION: Record<string, string> = {
   bloqueado: "Bloqueado",
   sin_aprobacion: "Sin aprobación",
   invalido: "No válido (antes de preguntar)",
+  ventana_invalida: "Ventana no válida",
+  no_enviado: "Aprobado, no enviado",
   error: "Error",
 };
 
