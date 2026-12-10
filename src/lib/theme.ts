@@ -201,6 +201,9 @@ export const presets: TermPreset[] = [
   },
 ];
 
+/** Valores del contraste mínimo de la terminal (`minimumContrastRatio` de xterm): 1 lo desactiva. */
+export const MIN_CONTRAST_VALUES = [1, 3, 4.5, 7] as const;
+
 /** "auto" sigue el modo de la interfaz. */
 export function resolvePreset(id: string, appDark: boolean): TermPreset {
   if (id === "auto") return presets[appDark ? 0 : 1];

@@ -306,6 +306,7 @@ export const TerminalView = memo(function TerminalView({ id, session, active, vi
       cursorStyle: settings.cursorStyle,
       cursorBlink: settings.cursorBlink,
       scrollback: settings.scrollback,
+      minimumContrastRatio: settings.terminalMinContrast,
       allowProposedApi: true,
       macOptionIsMeta: true,
       // Enlaces OSC 8 que escribe el equipo: sin esto xterm usa confirm() + window.open con
@@ -1353,6 +1354,7 @@ export const TerminalView = memo(function TerminalView({ id, session, active, vi
     term.options.cursorStyle = settings.cursorStyle;
     term.options.cursorBlink = settings.cursorBlink;
     term.options.scrollback = settings.scrollback;
+    term.options.minimumContrastRatio = settings.terminalMinContrast;
     fitRef.current?.fit();
   }, [
     settings.fontFamily,
@@ -1361,6 +1363,7 @@ export const TerminalView = memo(function TerminalView({ id, session, active, vi
     settings.cursorStyle,
     settings.cursorBlink,
     settings.scrollback,
+    settings.terminalMinContrast,
   ]);
 
   // WebGL solo en la pestaña visible: Chromium limita los contextos WebGL activos y, con

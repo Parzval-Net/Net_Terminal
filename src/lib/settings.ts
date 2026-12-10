@@ -35,6 +35,8 @@ export interface Settings {
   /** Pestañas arriba (por defecto) o en una columna a la izquierda. */
   tabLayout: TabLayout;
   terminalTheme: string;
+  /** Razón de contraste mínima que xterm exige entre texto y fondo (1 = desactivado; ver MIN_CONTRAST_VALUES en theme.ts). */
+  terminalMinContrast: number;
   fontFamily: string;
   fontSize: number;
   lineHeight: number;
@@ -163,6 +165,7 @@ export const defaultSettings: Settings = {
   appTheme: "system",
   tabLayout: "horizontal",
   terminalTheme: "auto",
+  terminalMinContrast: 1,
   fontFamily: "",
   fontSize: 13,
   lineHeight: 1.15,

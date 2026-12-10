@@ -13,6 +13,7 @@ import { GHOST_COLORS, GHOST_STYLES, LIST_KEYS } from "./suggest";
 import { type AlertRule, alertError } from "./alerts";
 import { masterStrength } from "./credentials";
 import { joinPath, normPath } from "./folders";
+import { MIN_CONTRAST_VALUES } from "./theme";
 
 /** Palabra que se escribe para aceptar que el archivo lleve contraseñas (la misma que exige Rust). */
 export const CONFIRM_WORD = "EXPORTAR";
@@ -112,6 +113,7 @@ export const SETTINGS_POLICY: { [K in keyof Settings]: SettingPolicy } = {
   appTheme: oneOf(["system", "light", "dark"]),
   tabLayout: oneOf(["horizontal", "vertical"]),
   terminalTheme: text(/^[\w.-]{1,64}$/, 64, "id de tema"),
+  terminalMinContrast: { kind: "check", ok: (v) => typeof v === "number" && (MIN_CONTRAST_VALUES as readonly number[]).includes(v), rule: MIN_CONTRAST_VALUES.join(" | ") },
   fontFamily: text(/^[\p{L}\p{N} ,'"._-]*$/u, 120, "nombre de fuente sin símbolos"),
   fontSize: intIn(9, 28),
   lineHeight: numIn(1, 2),
@@ -282,6 +284,7 @@ const LABELS: Record<string, string> = {
   appTheme: "Tema de la interfaz",
   tabLayout: "Disposición de pestañas",
   terminalTheme: "Tema de la terminal",
+  terminalMinContrast: "Contraste mínimo de la terminal",
   fontFamily: "Fuente",
   fontSize: "Tamaño de fuente",
   lineHeight: "Interlineado",

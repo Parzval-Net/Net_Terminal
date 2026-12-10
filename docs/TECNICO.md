@@ -368,6 +368,7 @@ La llave de la bóveda se toma una sola vez para todo el flujo (`Credentials::ho
 | Validada | `fontSize`, `lineHeight` | 9 a 28; 1 a 2 |
 | Validada | `appTheme`, `tabLayout`, `cursorStyle`, `suggestListKey`, `suggestColor`, `suggestStyle` | Lista de valores conocidos |
 | Validada | `terminalTheme`, `catalogVendor` | Identificador (letras, dígitos, `.`, `_`, `-`) |
+| Validada | `terminalMinContrast` | Uno de 1 (desactivado), 3, 4,5 o 7 (`minimumContrastRatio` de xterm) |
 | Validada | `fontFamily` | Hasta 120 caracteres, sin símbolos de CSS |
 | Validada | `highlightSchemes` | Solo esquemas que existen |
 | Validada | `favCommands` | Hasta 1.000 textos de 300 caracteres, sin caracteres de control |

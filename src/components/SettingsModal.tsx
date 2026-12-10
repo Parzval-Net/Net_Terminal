@@ -18,7 +18,7 @@ import { allFolders } from "../lib/folders";
 import { readText } from "@tauri-apps/plugin-clipboard-manager";
 import { Settings, UpdateInfo, defaultSettings } from "../lib/settings";
 import { Session } from "../types";
-import { TermPreset, fontStack, presets } from "../lib/theme";
+import { MIN_CONTRAST_VALUES, TermPreset, fontStack, presets } from "../lib/theme";
 import { zoomLabel } from "../lib/platform";
 import { GHOST_COLORS, GHOST_STYLES, type GhostColor, type GhostStyle, LIST_KEYS, type ListKey, TIP_TIMES, clearUsage } from "../lib/suggest";
 
@@ -68,7 +68,7 @@ const MODULES: [ModuleId, string, string][] = [
  * `keywords`: lo que busca el cuadro de búsqueda (etiquetas de los ajustes de la sección).
  */
 const sections: { id: Section; label: string; Icon: typeof Palette; group: string; keywords: string }[] = [
-  { id: "appearance", label: "Apariencia", Icon: Palette, group: "General", keywords: "interfaz claro oscuro sistema barra de sesiones flotante superpuesta pestañas verticales horizontales tema de terminal fuente tamaño interlineado cursor parpadeante colores" },
+  { id: "appearance", label: "Apariencia", Icon: Palette, group: "General", keywords: "interfaz claro oscuro sistema barra de sesiones flotante superpuesta pestañas verticales horizontales tema de terminal fuente tamaño interlineado cursor parpadeante colores contraste mínimo legibilidad" },
   { id: "terminal", label: "Terminal", Icon: SquareTerminal, group: "General", keywords: "historial scrollback copiar al seleccionar pegar clic derecho confirmar al cerrar legacy ssh algoritmos antiguos ssh-rsa compatibilidad sugerencias de comandos autocompletar abreviaturas historial de sugerencias tecla de lista confirmar envío varias líneas barra de botones pausa entre líneas notas" },
   { id: "highlight", label: "Resaltado", Icon: Highlighter, group: "General", keywords: "resaltado sintaxis reglas regex esquemas fabricante cisco juniper huawei fortinet colores exportar importar" },
   { id: "data", label: "Logs", Icon: ScrollText, group: "Sesiones y datos", keywords: "logs grabar automáticamente hora en cada línea nombre del archivo patrón anexar rotación diaria ocultar secretos carpeta de logs" },
@@ -319,6 +319,19 @@ export function SettingsModal({
                     ))}
                   </div>
                 </div>
+
+                <Item
+                  label="Contraste mínimo del texto"
+                  hint="Aclara u oscurece los colores poco legibles que envía el equipo, p. ej. azul oscuro sobre negro. Puede alterar los colores exactos"
+                >
+                  <select className="field !w-40" value={s.terminalMinContrast} onChange={(e) => onChange({ terminalMinContrast: Number(e.target.value) })}>
+                    {MIN_CONTRAST_VALUES.map((v) => (
+                      <option key={v} value={v}>
+                        {v === 1 ? "Desactivado" : `${String(v).replace(".", ",")}:1${v === 4.5 ? " (AA)" : v === 7 ? " (AAA)" : ""}`}
+                      </option>
+                    ))}
+                  </select>
+                </Item>
 
                 <Item label="Fuente">
                   <input
