@@ -6,6 +6,7 @@
 // Todo lo que la interfaz escribe en una conexión (teclas, pegado, difusión, CLI Lab, botones,
 // acciones MCP, transferencias, saltos) pasa por `writeConn`.
 import { invoke } from "@tauri-apps/api/core";
+import { noteSent } from "./reconnect";
 
 type Send = (id: string, data: string) => Promise<unknown>;
 
@@ -24,6 +25,8 @@ const invokeWrite: Send = (id, data) => invoke("write", { id, data });
  * tomada la sesión). `send` solo se cambia en pruebas.
  */
 export function writeConn(id: string, data: string, send: Send = invokeWrite): Promise<void> {
+  // La última línea enviada decide si un cierre fue deliberado (`exit`): no se reconecta solo.
+  noteSent(id, data);
   return new Promise((resolve, reject) => {
     const lane = lanes.get(id);
     if (lane) {

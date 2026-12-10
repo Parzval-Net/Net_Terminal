@@ -2,6 +2,20 @@
 // Con `write` async en el backend, dos invoke seguidos podían terminar en otro orden ("vlan 12" se
 // convertía en "vlan 21"). La cola deja a lo más una escritura en vuelo por conexión.
 import assert from "node:assert/strict";
+import { registerHooks } from "node:module";
+
+registerHooks({
+  resolve(specifier, context, next) {
+    if (/^\.\.?\//.test(specifier) && !/\.[cm]?[jt]s$/.test(specifier) && context.parentURL?.endsWith(".ts")) {
+      try {
+        return next(`${specifier}.ts`, context);
+      } catch {
+        /* sigue con la resolución normal */
+      }
+    }
+    return next(specifier, context);
+  },
+});
 
 const { writeConn } = await import("../../src/lib/connWrite.ts");
 

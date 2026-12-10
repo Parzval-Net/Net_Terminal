@@ -1401,6 +1401,8 @@ fn spawn_pty(mut cmd: CommandBuilder, cols: u16, rows: u16, sink: &Sink, erase: 
     thread::spawn(move || {
         let status = child.wait();
         thread::sleep(Duration::from_millis(150)); // deja drenar la salida pendiente
+        // "Sesión finalizada" y "Conexión cerrada por el host remoto" (Telnet) marcan un fin normal:
+        // la interfaz no reconecta sola con ellos (src/lib/reconnect.ts). No cambiar el texto.
         let msg = match status {
             Ok(st) if st.success() => "Sesión finalizada".to_string(),
             Ok(st) => format!("Proceso terminado (código {})", st.exit_code()),
