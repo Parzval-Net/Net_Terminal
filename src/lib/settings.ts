@@ -7,6 +7,7 @@ import type { DeviceInfoMap } from "./lifecycle";
 import type { TopoSnapshot, TopoSources, Topology } from "./topology";
 import type { SnmpProfile } from "./snmp";
 import type { TermPreset } from "./theme";
+import { canonicalThemeId } from "./themeAlias";
 import { validSchemes } from "./termSchemes";
 import { type GhostColor, type GhostStyle, type ListKey, SUGGEST_DEFAULT, migrateSuggest } from "./suggest";
 
@@ -297,6 +298,8 @@ export function mergeSettings(loaded: unknown): Settings {
     : [];
   // Esquemas propios: solo colores hexadecimales y claves conocidas (settings.json puede venir editado a mano).
   out.terminalSchemes = validSchemes(out.terminalSchemes);
+  // Esquemas retirados de la galería: pasan al claro que los reemplaza (ver themeAlias.ts).
+  for (const k of ["terminalTheme", "terminalThemeLight", "terminalThemeDark"]) if (typeof out[k] === "string") out[k] = canonicalThemeId(out[k] as string);
   // Reglas propias duplicadas (un esquema copiado dos veces): se conserva la primera de cada una.
   out.customRules = Array.isArray(out.customRules) ? uniqueRules((out.customRules as unknown[]).filter((r): r is HlRule => isObj(r) && typeof r.pattern === "string")) : [];
   out.deviceInfo = Object.fromEntries(

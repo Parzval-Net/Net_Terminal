@@ -812,17 +812,17 @@ Los temas de terminal incluidos reproducen paletas publicadas (solo los valores 
 | One Dark | https://github.com/atom/one-dark-syntax | MIT | Copyright (c) 2016 GitHub Inc. |
 | Gruvbox | https://github.com/morhetz/gruvbox | MIT/X11 | ver el archivo LICENSE del repositorio |
 | Tokyo Night | https://github.com/folke/tokyonight.nvim | Apache-2.0 | sin titular en el texto de la licencia del repositorio |
-| Catppuccin Mocha y Latte | https://github.com/catppuccin/catppuccin | MIT | Copyright (c) 2021 Catppuccin |
+| Catppuccin Mocha | https://github.com/catppuccin/catppuccin | MIT | Copyright (c) 2021 Catppuccin |
 | GitHub Dark | https://github.com/primer/github-vscode-theme | MIT | Copyright (c) 2020 Primer |
 | Rosé Pine | https://github.com/rose-pine/alacritty | MIT | Copyright (c) Rosé Pine |
-| Solarized oscuro y claro | https://github.com/altercation/solarized | MIT | Copyright (c) 2011 Ethan Schoonover |
-| Everforest oscuro y claro | https://github.com/sainnhe/everforest | MIT | Copyright (c) 2019 sainnhe |
+| Solarized oscuro | https://github.com/altercation/solarized | MIT | Copyright (c) 2011 Ethan Schoonover |
+| Everforest oscuro | https://github.com/sainnhe/everforest | MIT | Copyright (c) 2019 sainnhe |
 | Monokai | https://github.com/alacritty/alacritty-theme (themes/monokai.toml) | sin licencia verificada | — |
 
 - **Tokyo Night:** No es MIT: Apache-2.0 (texto en la sección «Textos de licencia»).
-- **Everforest oscuro y claro:** Colores de palette.md (contraste medio). La asignación a los 16 colores ANSI es de NetTerminal.
+- **Everforest oscuro:** Colores de palette.md (contraste medio). La asignación a los 16 colores ANSI es de NetTerminal.
 - **Monokai:** El repositorio de origen es Apache-2.0 pero no declara la licencia de cada tema, y no se encontró una licencia propia de la paleta Monokai. Pendiente de decisión.
-- **Paletas propias de NetTerminal:** NetTerminal oscuro y claro, Clásico, Fósforo verde, Ámbar, Producción y Laboratorio.
+- **Paletas propias de NetTerminal:** NetTerminal oscuro y claro, Papel, Crema, Niebla, Menta, Clásico, Fósforo verde, Ámbar, Producción y Laboratorio.
 
 ## Avisos de copyright
 

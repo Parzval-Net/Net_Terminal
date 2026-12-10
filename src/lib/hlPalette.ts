@@ -29,7 +29,7 @@ export function parseColor(c: string | undefined): RGB | null {
   return null;
 }
 
-const toHex = (rgb: RGB) => "#" + rgb.map((v) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, "0")).join("");
+export const toHex = (rgb: RGB) => "#" + rgb.map((v) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, "0")).join("");
 const lin = (v: number) => ((v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
 const unlin = (v: number) => 255 * (v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055);
 
@@ -88,13 +88,13 @@ export function lightness(c: string): number {
   return rgb ? toLab(rgb)[0] : 0;
 }
 
-function lch(c: string): [number, number, number] {
+export function lch(c: string): [number, number, number] {
   const [L, a, b] = toLab(parseColor(c) ?? [0, 0, 0]);
   return [L, Math.hypot(a, b), (Math.atan2(b, a) * 180) / Math.PI];
 }
 
 /** OKLCH a hex; si cae fuera de sRGB baja la saturación hasta que entre. */
-function fromLch(L: number, C: number, h: number): string {
+export function fromLch(L: number, C: number, h: number): string {
   const rad = (h * Math.PI) / 180;
   for (let c = C; c >= 0; c -= 0.005) {
     const { rgb, inGamut } = fromLab([L, c * Math.cos(rad), c * Math.sin(rad)]);

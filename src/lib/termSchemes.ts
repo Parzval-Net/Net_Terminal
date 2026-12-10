@@ -6,6 +6,7 @@
  */
 import type { ITheme } from "@xterm/xterm";
 import { type TermPreset, presets } from "./theme";
+import { RETIRED_PRESETS } from "./themeAlias";
 import { luminance, parseColor } from "./hlPalette";
 
 export const MAX_SCHEMES = 50;
@@ -83,7 +84,7 @@ export function completeTheme(partial: Partial<Record<ColorKey, string>>, dark: 
 export function validScheme(x: unknown): TermPreset | null {
   if (!x || typeof x !== "object" || Array.isArray(x)) return null;
   const o = x as Record<string, unknown>;
-  if (typeof o.id !== "string" || !SCHEME_ID_RE.test(o.id) || o.id === "auto" || presets.some((p) => p.id === o.id)) return null;
+  if (typeof o.id !== "string" || !SCHEME_ID_RE.test(o.id) || o.id === "auto" || Object.hasOwn(RETIRED_PRESETS, o.id) || presets.some((p) => p.id === o.id)) return null;
   const name = cleanName(o.name);
   if (!name || !o.theme || typeof o.theme !== "object" || Array.isArray(o.theme)) return null;
   const t = o.theme as Record<string, unknown>;

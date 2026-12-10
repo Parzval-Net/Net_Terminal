@@ -1,5 +1,8 @@
 import { useEffect, useState } from "react";
 import type { ITheme } from "@xterm/xterm";
+import { canonicalThemeId } from "./themeAlias";
+
+export { RETIRED_PRESETS, canonicalThemeId } from "./themeAlias";
 
 export interface TermPreset {
   id: string;
@@ -59,7 +62,7 @@ export const presets: TermPreset[] = [
     dark: false,
     theme: t("#ffffff", "#24292f", "#2563eb", "rgba(37,99,235,0.20)", [
       "#24292f", "#cf222e", "#116329", "#8a6100", "#0550ae", "#8250df", "#1b7c83", "#6e7781",
-      "#57606a", "#a40e26", "#1a7f37", "#9a6700", "#0969da", "#7c4ddb", "#3192aa", "#8c959f",
+      "#535c66", "#a40e26", "#1a7f37", "#9f6c0c", "#0969da", "#7140cd", "#0e6c81", "#606872",
     ]),
   },
   {
@@ -148,16 +151,6 @@ export const presets: TermPreset[] = [
     ]),
   },
   {
-    // https://github.com/catppuccin/alacritty (catppuccin-latte.toml)
-    id: "catppuccin-latte",
-    name: "Catppuccin Latte",
-    dark: false,
-    theme: t("#eff1f5", "#4c4f69", "#dc8a78", "#acb0be", [
-      "#5c5f77", "#d20f39", "#40a02b", "#df8e1d", "#1e66f5", "#ea76cb", "#179299", "#acb0be",
-      "#6c6f85", "#d20f39", "#40a02b", "#df8e1d", "#1e66f5", "#ea76cb", "#179299", "#bcc0cc",
-    ]),
-  },
-  {
     // https://github.com/alacritty/alacritty-theme (themes/monokai.toml), paleta clásica de monokai.nl
     id: "monokai",
     name: "Monokai",
@@ -199,26 +192,50 @@ export const presets: TermPreset[] = [
     ]),
   },
   {
-    // Igual que el anterior, variante clara (contraste medio).
-    id: "everforest-light",
-    name: "Everforest claro",
-    dark: false,
-    theme: t("#fdf6e3", "#5c6a72", "#5c6a72", "#eaedc8", [
-      "#5c6a72", "#f85552", "#8da101", "#dfa000", "#3a94c5", "#df69ba", "#35a77c", "#e6e2cc",
-      "#939f91", "#f85552", "#8da101", "#dfa000", "#3a94c5", "#df69ba", "#35a77c", "#f4f0d9",
-    ]),
-  },
-  {
     id: "solarized-dark",
     name: "Solarized oscuro",
     dark: true,
     theme: t("#002b36", "#839496", "#93a1a1", "#073642", solarizedAnsi),
   },
   {
-    id: "solarized-light",
-    name: "Solarized claro",
+    // Paleta propia de NetTerminal (tono Papel); colores de texto ajustados con fitScheme (4,5:1 o más contra el fondo).
+    id: "papel",
+    name: "Papel",
     dark: false,
-    theme: t("#fdf6e3", "#657b83", "#586e75", "#eee8d5", solarizedAnsi),
+    theme: t("#f7f7f5", "#2b2d33", "#2e6ed5", "#d9dde6", [
+      "#2b2d33", "#cc3e40", "#338121", "#956a08", "#2f71cb", "#a650a9", "#037e89", "#6e7178",
+      "#555860", "#b63136", "#217102", "#825c00", "#2461b7", "#934297", "#106e75", "#4a4d53",
+    ]),
+  },
+  {
+    // Paleta propia de NetTerminal (tono Crema); colores de texto ajustados con fitScheme (4,5:1 o más contra el fondo).
+    id: "crema",
+    name: "Crema",
+    dark: false,
+    theme: t("#fbf5e6", "#3b3a33", "#a0522d", "#ebdfbd", [
+      "#3b3a33", "#c5452c", "#597b00", "#926a04", "#3d6fa8", "#a0527c", "#1d7e6e", "#747164",
+      "#5b584d", "#b1361c", "#4d6b00", "#815c01", "#2f5f96", "#8f436e", "#046e5f", "#504d41",
+    ]),
+  },
+  {
+    // Paleta propia de NetTerminal (tono Niebla); colores de texto ajustados con fitScheme (4,5:1 o más contra el fondo).
+    id: "niebla",
+    name: "Niebla",
+    dark: false,
+    theme: t("#e9eef3", "#26323f", "#3269c7", "#cbd7e5", [
+      "#26323f", "#bc3d5a", "#0f7a5c", "#826900", "#3269c7", "#7e57bc", "#0f7495", "#626d7a",
+      "#485561", "#a7304f", "#086a51", "#705c08", "#275ab2", "#7049a6", "#04657f", "#404953",
+    ]),
+  },
+  {
+    // Paleta propia de NetTerminal (tono Menta); colores de texto ajustados con fitScheme (4,5:1 o más contra el fondo).
+    id: "menta",
+    name: "Menta",
+    dark: false,
+    theme: t("#eef7f1", "#22332b", "#048141", "#cde5d6", [
+      "#22332b", "#bf4842", "#048141", "#846f0c", "#3373b3", "#9d5797", "#077e78", "#65746c",
+      "#4b5d53", "#ab3a36", "#007039", "#736100", "#2564a0", "#8b4a86", "#0c6d6a", "#43514a",
+    ]),
   },
   {
     // Paleta propia de NetTerminal para distinguir de un vistazo las pestañas de producción: fondo rojo
@@ -258,7 +275,7 @@ export interface AutoPair {
  */
 export function resolvePreset(id: string, appDark: boolean, custom: readonly TermPreset[] = [], pair?: AutoPair): TermPreset {
   const fallback = presets[appDark ? 0 : 1];
-  const want = id === "auto" ? (appDark ? pair?.dark : pair?.light) : id;
+  const want = canonicalThemeId(id === "auto" ? (appDark ? pair?.dark : pair?.light) : id);
   if (!want || want === "auto") return fallback;
   return presets.find((p) => p.id === want) ?? custom.find((p) => p.id === want) ?? fallback;
 }
@@ -269,7 +286,8 @@ export function resolvePreset(id: string, appDark: boolean, custom: readonly Ter
  */
 export function sessionPreset(termTheme: string | undefined, fallback: TermPreset, custom: readonly TermPreset[] = []): TermPreset {
   if (!termTheme) return fallback;
-  return presets.find((p) => p.id === termTheme) ?? custom.find((p) => p.id === termTheme) ?? fallback;
+  const id = canonicalThemeId(termTheme);
+  return presets.find((p) => p.id === id) ?? custom.find((p) => p.id === id) ?? fallback;
 }
 
 /** Sigue el modo claro/oscuro del sistema operativo. */

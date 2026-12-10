@@ -88,6 +88,16 @@ export function TermThemeGallery({
       .then(() => flash(`Exportado como esquema de Windows Terminal: ${dest}`))
       .catch((e) => flash(String(e)));
   };
+  const builtin = (p: TermPreset) => (
+    <Tile
+      key={p.id}
+      preset={p}
+      selected={s.terminalTheme === p.id}
+      onSelect={() => onChange({ terminalTheme: p.id })}
+      font={s.fontFamily}
+      actions={[{ label: "Duplicar como esquema propio", Icon: Copy, run: () => duplicate(p) }]}
+    />
+  );
   const usedBy = (id: string) => sessions.filter((x) => x.term_theme === id).length;
 
   const focus = useSettingFocus("Tema de terminal");
@@ -112,17 +122,10 @@ export function TermThemeGallery({
           onSelect={() => onChange({ terminalTheme: "auto" })}
           font={s.fontFamily}
         />
-        {presets.map((p) => (
-          <Tile
-            key={p.id}
-            preset={p}
-            selected={s.terminalTheme === p.id}
-            onSelect={() => onChange({ terminalTheme: p.id })}
-            font={s.fontFamily}
-            actions={[{ label: "Duplicar como esquema propio", Icon: Copy, run: () => duplicate(p) }]}
-          />
-        ))}
+        {presets.filter((p) => p.dark).map(builtin)}
       </div>
+      <div className="mt-3 mb-2 text-[12px] font-medium text-muted">Claros (texto y colores ANSI con 4,5:1 o más contra el fondo)</div>
+      <div className="grid grid-cols-3 gap-2">{presets.filter((p) => !p.dark).map(builtin)}</div>
       {custom.length > 0 && (
         <>
           <div className="mt-3 mb-2 text-[12px] font-medium text-muted">Mis esquemas ({custom.length} de {MAX_SCHEMES})</div>

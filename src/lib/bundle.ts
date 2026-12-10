@@ -14,6 +14,7 @@ import { type AlertRule, alertError } from "./alerts";
 import { masterStrength } from "./credentials";
 import { joinPath, normPath } from "./folders";
 import { MIN_CONTRAST_VALUES } from "./theme";
+import { canonicalThemeId } from "./themeAlias";
 import { MAX_SCHEMES, validSchemes } from "./termSchemes";
 
 /** Palabra que se escribe para aceptar que el archivo lleve contraseñas (la misma que exige Rust). */
@@ -383,6 +384,7 @@ function cleanValue(k: string, v: unknown, current?: Settings): unknown {
   if (k === "alertRules")
     return (v as unknown[]).filter((r): r is AlertRule => isObj(r) && typeof r.id === "string" && typeof r.pattern === "string" && !alertError(r as unknown as AlertRule));
   if (k === "terminalSchemes") return validSchemes(v);
+  if (k === "terminalTheme" || k === "terminalThemeLight" || k === "terminalThemeDark") return canonicalThemeId(v as string);
   if (k === "snmpProfiles")
     return (v as unknown[]).filter((p) => isObj(p) && typeof p.id === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(p.id) && typeof p.host === "string");
   return v;

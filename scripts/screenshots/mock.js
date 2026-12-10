@@ -110,7 +110,15 @@ Destination/Mask    Proto   Pre  Cost      Flags NextHop         Interface
 
 <ar-wan01>`;
 
+// ?scene=ansi16: salida con los 16 colores ANSI (normales, brillantes, fondo y texto) para revisar la legibilidad de un esquema.
+const ANSI16 = (() => {
+  const names = ["negro", "rojo", "verde", "amarillo", "azul", "magenta", "cian", "blanco"];
+  const row = (base) => names.map((n, i) => `\x1b[${base + i}m${n.padEnd(9)}\x1b[0m`).join("");
+  return `\x1b[1mcore-sw01#\x1b[0m show colors\r\nNormales   ${row(30)}\r\nBrillantes ${row(90)}\r\nTexto sin color y \x1b[4msubrayado\x1b[0m\r\ncore-sw01#`;
+})();
+
 let terminalFor = (s) => {
+  if (new URLSearchParams(location.search).get("scene") === "ansi16") return ANSI16;
   if (s.highlight === "huawei") return HUAWEI;
   if (s.type === "local") return "\x1b[32muser@laptop\x1b[0m:\x1b[34m~\x1b[0m$ ";
   return CISCO.replaceAll("core-sw01", s.name);
@@ -2145,6 +2153,7 @@ Object.assign(scenes, {
   // Terminal con comandos marcados (?automark=1) y resaltado de la pestaña: la escena de shoot.mjs teclea y luego llama a __newScene.
   "new-term": async () => { await open("core-sw01"); },
   // Esquema de color por sesión: core-sw01 con el global; fw-perimetro con «Producción» (activa) y router-antiguo con «Laboratorio».
+  ansi16: async () => { await open("core-sw01"); },
   "new-termtheme": async () => { await open("core-sw01"); await open("router-antiguo"); await open("fw-perimetro"); },
   // Hoja de atajos (paleta › «atajos»).
   "new-shortcuts": async () => {
@@ -2192,6 +2201,19 @@ Object.assign(scenes, {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(hex, "#1a3a6a");
     hex.dispatchEvent(new Event("input", { bubbles: true }));
     await wait(400);
+  },
+  // Editor de «Papel de prueba» con verde, amarillo y blanco poco legibles; el botón «Ajustar a contraste AA» los corrige.
+  "new-schemefit": async () => {
+    await open("core-sw01"); await click("Ajustes"); await wait(300);
+    document.querySelector('[aria-label="Editar colores: Papel de prueba"]')?.click();
+    await wait(400);
+    for (const [name, v] of [["Verde", "#40a02b"], ["Amarillo", "#df8e1d"], ["Blanco", "#e6e6e6"]]) {
+      const hex = document.querySelector(`input[aria-label="Hexadecimal: ${name}"]`);
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(hex, v);
+      hex.dispatchEvent(new Event("input", { bubbles: true }));
+      await wait(150);
+    }
+    await wait(300);
   },
   // Diálogo de importación con un esquema Xresources pegado.
   "new-schemeimport": async () => {

@@ -1,4 +1,5 @@
 import { useId, useMemo, useState } from "react";
+import { fitScheme } from "../lib/schemeFit";
 import { createPortal } from "react-dom";
 import { AlertTriangle } from "lucide-react";
 import { type TermPreset, fontStack } from "../lib/theme";
@@ -70,6 +71,20 @@ export function SchemeEditor({ scheme, font, onSave, onCancel }: { scheme: TermP
     setTexts((t) => ({ ...t, [k]: v }));
   };
   const low = useMemo(() => belowMin(draft), [draft]);
+  // «Ajustar a contraste AA»: se aplica al borrador (la vista previa lo muestra) y no se guarda hasta pulsar Guardar.
+  const fitted = useMemo(() => fitScheme(draft), [draft]);
+  const fitChanges = useMemo(() => (Object.keys(draft) as ColorKey[]).filter((k) => fitted[k] !== draft[k].slice(0, 7) && fitted[k] !== draft[k]), [draft, fitted]);
+  const [before, setBefore] = useState<{ draft: Draft; count: number } | null>(null);
+  const applyFit = () => {
+    setBefore({ draft, count: fitChanges.length });
+    setDraft(fitted);
+    setTexts({});
+  };
+  const undoFit = () => {
+    if (before) setDraft(before.draft);
+    setBefore(null);
+    setTexts({});
+  };
   const canSave = !!cleanName(name);
   const t = draft;
   const row = (k: ColorKey) => (
@@ -157,6 +172,25 @@ export function SchemeEditor({ scheme, font, onSave, onCancel }: { scheme: TermP
                 ? `${low.length === 1 ? "1 color queda" : `${low.length} colores quedan`} bajo 4,5:1 (${low.map((k) => COLOR_LABEL[k].toLowerCase()).join(", ")}). Es el mínimo WCAG AA para texto.`
                 : "Todos los colores cumplen 4,5:1 contra el fondo."}
             </p>
+            <div className="space-y-1.5">
+              <button
+                type="button"
+                onClick={applyFit}
+                disabled={fitChanges.length === 0}
+                className="w-full px-3 h-8 rounded-md border border-line hover:bg-hover text-[12px] disabled:opacity-50"
+                title="Mueve solo la luminosidad de los colores de texto que no llegan a 4,5:1, con el menor cambio posible"
+              >
+                Ajustar a contraste AA
+              </button>
+              {before && (
+                <p role="status" className="text-[11.5px] text-muted">
+                  Se ajustaron {before.count === 1 ? "1 color" : `${before.count} colores`}: revisa la vista previa; Guardar los conserva.{" "}
+                  <button type="button" onClick={undoFit} className="underline hover:text-fg">
+                    Deshacer
+                  </button>
+                </p>
+              )}
+            </div>
           </div>
         </div>
 
