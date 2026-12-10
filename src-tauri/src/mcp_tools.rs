@@ -1750,31 +1750,38 @@ fn run_procedure(ctx: &Ctx, host: &dyn Host, a: &Args) -> Result<Out, String> {
     let subject = format!("Procedimiento de CLI Lab «{}»", crate::mcp_audit::clean(name, MAX_NOTE_NAME));
     let risk = gate_with(ctx, host, LAB_TOOL, &info, &session, &detail, Some(&subject), true)?;
 
+    // Lo que vuelve al agente pasa por el mismo enmascarado que list_procedures: un procedimiento puede
+    // traer una comunidad o una clave escrita en una línea.
+    let shown = |t: &str| mask_text(&crate::mcp_audit::clean(t, 512));
     let start = Instant::now();
     let mut results = Vec::with_capacity(lines.len());
     let mut stopped: Option<usize> = None;
     for (i, cmd) in lines.iter().enumerate() {
         let left = LAB_BUDGET.saturating_sub(start.elapsed());
         if left < Duration::from_secs(1) {
-            results.push(json!({ "command": cmd, "completed": false, "error": "Se agotó el plazo total del procedimiento (600 s): no se envió" }));
+            results.push(json!({ "command": shown(cmd), "completed": false, "error": "Se agotó el plazo total del procedimiento (600 s): no se envió" }));
             stopped = Some(i);
             break;
         }
         let r = match host.run(id, cmd, timeout.min(left), save.get(i).copied().unwrap_or(false)) {
             Ok(r) => r,
             Err(e) => {
-                results.push(json!({ "command": cmd, "completed": false, "error": e }));
+                results.push(json!({ "command": shown(cmd), "completed": false, "error": shown(&e) }));
                 stopped = Some(i);
                 break;
             }
         };
         if !r.ran {
-            results.push(json!({ "command": cmd, "completed": false, "error": r.error.unwrap_or_else(|| "No se pudo ejecutar".into()) }));
+            results.push(json!({ "command": shown(cmd), "completed": false, "error": shown(&r.error.unwrap_or_else(|| "No se pudo ejecutar".into())) }));
             stopped = Some(i);
             break;
         }
         let why = lab_failure(host, &r, cmd);
         let mut row = run_json(cmd, r, max, BATCH_MAX_CHARS);
+        row["command"] = json!(shown(cmd));
+        if let Some(e) = row["error"].as_str().map(shown) {
+            row["error"] = json!(e);
+        }
         if let Some(w) = &why {
             row["stopReason"] = json!(mask_text(&crate::mcp_audit::clean(w, 300)));
             results.push(row);
@@ -1784,10 +1791,10 @@ fn run_procedure(ctx: &Ctx, host: &dyn Host, a: &Args) -> Result<Out, String> {
         results.push(row);
     }
     host.activity(LAB_TOOL, &info.name, &subject, stopped.is_none());
-    let skipped: Vec<&String> = stopped.map(|i| lines[i + 1..].iter().collect()).unwrap_or_default();
+    let skipped: Vec<String> = stopped.map(|i| lines[i + 1..].iter().map(|l| shown(l)).collect()).unwrap_or_default();
     Ok(json_out(json!({
         "connection": info.name,
-        "procedure": name,
+        "procedure": shown(name),
         "risk": risk,
         "results": results,
         "completed": stopped.is_none(),
@@ -3586,5 +3593,24 @@ mod tests {
         assert_eq!(p["runnable"], false);
         assert!(call_err(&acts(), &h, LAB_TOOL, json!({ "connection_id": "t1#1", "name": "es\u{2060}tado2" })).len() > 5);
         assert!(h.asked.lock().unwrap().is_empty() && h.sent.lock().unwrap().is_empty());
+    }
+
+    /// M1: lo que devuelve run_procedure (comandos, saltados y errores) va enmascarado, como en
+    /// list_procedures.
+    #[test]
+    fn run_procedure_masks_what_it_returns() {
+        let mut h = FakeHost::new();
+        std::fs::write(h.notes_dir().join("Script snmp.txt"), "show clock\nsnmp-server community Comun1dadX RO\nusername admin secret 0 Clave9X\n").unwrap();
+        let leak = |t: &str| assert!(!t.contains("Comun1dadX") && !t.contains("Clave9X"), "{t}");
+        let o = call_ok(&acts(), &h, LAB_TOOL, json!({ "connection_id": "t1#1", "name": "snmp" }));
+        leak(&o.text);
+        assert!(o.text.contains("snmp-server community"), "{}", o.text);
+        h.fail_on = Some("show clock".into());
+        let o = call_ok(&acts(), &h, LAB_TOOL, json!({ "connection_id": "t1#1", "name": "snmp" }));
+        let v = o.structured.unwrap();
+        assert_eq!(v["skipped"].as_array().unwrap().len(), 2);
+        leak(&v.to_string());
+        let l = call_ok(&cfg(), &h, LAB_LIST_TOOL, json!({})).text;
+        leak(&l);
     }
 }
