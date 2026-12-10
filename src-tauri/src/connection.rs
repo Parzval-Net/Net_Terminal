@@ -1443,6 +1443,7 @@ fn open_telnet(s: &Session, cols: u16, rows: u16, sink: &Sink, raw: bool) -> Res
         })
         .ok_or_else(|| format!("No se pudo conectar a {host}:{port}: {last_err}"))?;
     let _ = stream.set_nodelay(true);
+    enable_keepalive(&stream);
 
     let shared = Arc::new(Mutex::new(TelnetShared::new(cols, rows)));
     let mut reader = stream.try_clone().map_err(|e| e.to_string())?;
@@ -1476,6 +1477,16 @@ fn open_telnet(s: &Session, cols: u16, rows: u16, sink: &Sink, raw: bool) -> Res
     });
 
     Ok(Transport::Telnet { stream, shared, raw })
+}
+
+/// TCP keepalive: sin él, un equipo que se apaga o un corte de red dejaba la pestaña "conectada"
+/// para siempre (sin tráfico no hay error de lectura) y un firewall con estado podía olvidar una
+/// sesión ociosa. Sondea tras 30 s sin tráfico y cada 10 s; el sistema corta tras sus reintentos.
+fn enable_keepalive(stream: &TcpStream) {
+    let ka = socket2::TcpKeepalive::new().with_time(Duration::from_secs(30)).with_interval(Duration::from_secs(10));
+    if let Err(e) = socket2::SockRef::from(stream).set_tcp_keepalive(&ka) {
+        eprintln!("NetTerminal: no se pudo activar TCP keepalive: {e}");
+    }
 }
 
 // ---------- Serial ----------
@@ -2304,6 +2315,24 @@ mod tests {
             assert!(lines[0].starts_with('[') && lines[0].ends_with("] Router# show ver"));
             assert!(lines[1].ends_with("] Cisco IOS"));
             let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+
+    #[test]
+    fn telnet_socket_has_keepalive() {
+        use std::net::TcpStream;
+        use std::time::Duration;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let s = TcpStream::connect(addr).unwrap();
+        assert!(!socket2::SockRef::from(&s).keepalive().unwrap());
+        super::enable_keepalive(&s);
+        let sock = socket2::SockRef::from(&s);
+        assert!(sock.keepalive().unwrap());
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        {
+            assert_eq!(sock.tcp_keepalive_time().unwrap(), Duration::from_secs(30));
+            assert_eq!(sock.tcp_keepalive_interval().unwrap(), Duration::from_secs(10));
         }
     }
 
