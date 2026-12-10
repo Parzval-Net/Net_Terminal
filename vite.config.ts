@@ -13,7 +13,13 @@ export default defineConfig(() => ({
   //
   // 1. prevent Vite from obscuring rust errors
   clearScreen: false,
-  build: { chunkSizeWarningLimit: 1000 },
+  // El aviso de Vite apunta a sitios web, donde un chunk grande es más tiempo de descarga. En Tauri los
+  // archivos van dentro del binario y se leen del disco local: no hay red ni caché que ganar al partirlos.
+  // Los dos que pasan de 1.000 kB son el chunk principal (~1,04 MB, se carga entero al arrancar de todos
+  // modos) y elk (~1,5 MB, diseño automático de diagramas Mermaid, que ya se carga solo al usarse).
+  // Separar un chunk de vendor no reduce lo que se evalúa al iniciar; el tope queda sobre ambos para que
+  // el aviso vuelva a servir si algo crece de verdad.
+  build: { chunkSizeWarningLimit: 1600 },
   // 2. tauri expects a fixed port, fail if that port is not available
   server: {
     port: 1420,
