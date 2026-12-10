@@ -1,4 +1,5 @@
 import { type ReactElement, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { failText } from "../../lib/errors";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { Activity, ArrowDownUp, Calculator, DatabaseBackup, FileSearch, Gauge, Network, Puzzle, Radar, ScrollText, ShieldCheck, SquareTerminal, Waypoints, Wrench, X } from "lucide-react";
@@ -117,7 +118,9 @@ export const ToolsView = memo(function ToolsView({ active, onBack, onClose, sett
   const [iperfServing, setIperfServing] = useState(false);
 
   const refreshRunning = useCallback(() => {
-    invoke<string[]>("server_running").then(setRunning);
+    invoke<string[]>("server_running")
+      .then(setRunning)
+      .catch((e) => toast.current?.(failText("consultar los servidores en marcha", e), "error"));
   }, []);
   useEffect(refreshRunning, [refreshRunning]);
 
