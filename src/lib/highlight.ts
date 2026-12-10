@@ -95,11 +95,19 @@ let ruleSeq = 0;
  * integrada y se valida como cualquier regla del usuario.
  */
 const BUILTIN = new WeakSet<HlRule>();
-const r = (name: string, pattern: string, style: HlStyle, opts: Partial<HlRule> = {}): HlRule => {
+/**
+ * Filtro previo declarado de una regla integrada (ver `Need`). Va aparte, como BUILTIN, para que una
+ * copia de la regla en los ajustes no lo lleve (no cambia el formato de las reglas guardadas).
+ */
+const NEED = new WeakMap<HlRule, string | RegExp>();
+const r = (name: string, pattern: string, style: HlStyle, opts: Partial<HlRule> = {}, need?: string | RegExp): HlRule => {
   const rule = { id: `b${++ruleSeq}`, name, pattern, style, ...opts };
   BUILTIN.add(rule);
+  if (need !== undefined) NEED.set(rule, need);
   return rule;
 };
+/** Algún dígito: lo exigen todas las alternativas de las reglas de interfaz con número. */
+const DIGIT = /\d/;
 /** La regla es una de las integradas de la app (no una copia ni una importada). */
 export const isBuiltinRule = (rule: HlRule) => BUILTIN.has(rule);
 
@@ -124,7 +132,7 @@ export const schemes: HlScheme[] = [
     description: "IOS, IOS-XE, IOS-XR, NX-OS y EOS: interfaces, secciones, shutdown, syslog",
     rules: [
       // El eco del comando va pegado al prompt ("core-sw01#show ..."): no se exige espacio.
-      r("Prompt", String.raw`^[\w.\-\/:]+(?:\([\w\-\/.]+\))?[#>]`, { bold: true }),
+      r("Prompt", String.raw`^[\w.\-\/:]+(?:\([\w\-\/.]+\))?[#>]`, { bold: true }, {}, /[#>]/),
       r("Comentario", String.raw`!(?<=^\s*!).*$`, { color: "gray" }),
       r("Error de comando", String.raw`% (?<=^\s*% ).*$`, { color: "red", bold: true }),
       r("Syslog crítico (0-3)", String.raw`%[A-Z0-9_]+(?:-[A-Z0-9_]+)?-[0-3]-[A-Z0-9_]+`, { color: "red", bold: true }),
@@ -143,6 +151,8 @@ export const schemes: HlScheme[] = [
         "Interfaz",
         String.raw`\bMgmtEth\d+\/RS?P\d+\/CPU\d+\/\d+\b|\b(?:(?:FourHundred|TwoHundred|Hundred|Fifty|Forty|TwentyFive|Ten|Two|Five)?Gig(?:abit)?E(?:thernet)?|AppGigabitEthernet|FastEthernet|Ethernet|Port-channel|port-channel|Bundle-Ether|Loopback|Tunnel|Serial|Vlan|BDI|nve|mgmt|Management|Hu|Fo|Twe|Te|Tw|Gi|Fa|Eth|Et|Po|BE|Lo|Tu|Se|Vl|Ap)\d+(?:[\/.:]\d+)*\b`,
         { color: "cyan" },
+        {},
+        DIGIT,
       ),
     ],
   },
@@ -151,9 +161,9 @@ export const schemes: HlScheme[] = [
     name: "Juniper",
     description: "Junos: set/delete, [edit], interfaces ge-/xe-/ae, inactive",
     rules: [
-      r("Prompt", String.raw`^[\w.\-]+@[\w.\-]+[>#%](?=\s|$)`, { bold: true }),
+      r("Prompt", String.raw`^[\w.\-]+@[\w.\-]+[>#%](?=\s|$)`, { bold: true }, {}, "@"),
       r("Jerarquía", String.raw`^\[edit[^\]]*\]`, { color: "brightBlue", bold: true }),
-      r("Comentario", String.raw`(?:#(?<=^\s*#)|\/\*(?<=^\s*\/\*)).*$`, { color: "gray" }),
+      r("Comentario", String.raw`(?:#(?<=^\s*#)|\/\*(?<=^\s*\/\*)).*$`, { color: "gray" }, {}, /[#/]/),
       r("Error de comando", String.raw`(?:error: (?<=^\s*error: ).*|syntax error(?<=^\s*syntax error)\b.*|unknown command(?<=^\s*unknown command)\b.*)$`, { color: "red", bold: true }),
       r("set", String.raw`(?:set(?<=^\s*set)|activate(?<=^\s*activate))\b`, { color: "green", bold: true }),
       r("delete", String.raw`(?:delete(?<=^\s*delete)|deactivate(?<=^\s*deactivate))\b`, { color: "red", bold: true }),
@@ -163,6 +173,8 @@ export const schemes: HlScheme[] = [
         "Interfaz",
         String.raw`\b(?:(?:ge|xe|et|fe|mge|xle|gr|lt|ip|st)-\d+\/\d+\/\d+(?::\d+)?|ae\d+|reth\d+|lo\d+|em\d+|fxp\d+|me\d+|(?:irb|vlan)(?=\.\d))(?:\.\d+)?\b`,
         { color: "cyan" },
+        {},
+        DIGIT,
       ),
     ],
   },
@@ -171,13 +183,13 @@ export const schemes: HlScheme[] = [
     name: "Huawei / H3C",
     description: "VRP y Comware: undo, display, interfaces GE/XGE/Eth-Trunk, Vlanif, Bridge-Aggregation",
     rules: [
-      r("Prompt", String.raw`^[<\[][~*]?[\w.\-~][\w.\-~\/:]*[>\]]`, { bold: true }),
+      r("Prompt", String.raw`^[<\[][~*]?[\w.\-~][\w.\-~\/:]*[>\]]`, { bold: true }, {}, /[<[]/),
       r("Separador", String.raw`#(?<=^\s*#)\s*$`, { color: "gray" }),
-      r("Error de comando", String.raw`(?:Error:(?<=^\s*Error:)|%\s(?<=^\s*%\s)).*$`, { color: "red", bold: true }),
+      r("Error de comando", String.raw`(?:Error:(?<=^\s*Error:)|%\s(?<=^\s*%\s)).*$`, { color: "red", bold: true }, {}, /[:%]/),
       // Huawei "%%01IFNET/4/LINK_STATE"; H3C "IFNET/3/PHY_UPDOWN:" (sin %% y seguido de ":").
-      r("Syslog crítico", String.raw`%%\d+[A-Z_][A-Z0-9_]*\/[0-3]\/[A-Z0-9_]+|\b[A-Z][A-Z0-9_]*\/[0-3]\/[A-Z0-9_]+(?=:)`, { color: "red", bold: true }),
-      r("Syslog warning", String.raw`%%\d+[A-Z_][A-Z0-9_]*\/4\/[A-Z0-9_]+|\b[A-Z][A-Z0-9_]*\/4\/[A-Z0-9_]+(?=:)`, { color: "yellow", bold: true }),
-      r("Syslog info", String.raw`%%\d+[A-Z_][A-Z0-9_]*\/[5-7]\/[A-Z0-9_]+|\b[A-Z][A-Z0-9_]*\/[5-7]\/[A-Z0-9_]+(?=:)`, { color: "cyan" }),
+      r("Syslog crítico", String.raw`%%\d+[A-Z_][A-Z0-9_]*\/[0-3]\/[A-Z0-9_]+|\b[A-Z][A-Z0-9_]*\/[0-3]\/[A-Z0-9_]+(?=:)`, { color: "red", bold: true }, {}, "/"),
+      r("Syslog warning", String.raw`%%\d+[A-Z_][A-Z0-9_]*\/4\/[A-Z0-9_]+|\b[A-Z][A-Z0-9_]*\/4\/[A-Z0-9_]+(?=:)`, { color: "yellow", bold: true }, {}, "/"),
+      r("Syslog info", String.raw`%%\d+[A-Z_][A-Z0-9_]*\/[5-7]\/[A-Z0-9_]+|\b[A-Z][A-Z0-9_]*\/[5-7]\/[A-Z0-9_]+(?=:)`, { color: "cyan" }, {}, "/"),
       r("Descripción", String.raw`\bdescription\s+(.+)$`, { color: "brightYellow", italic: true }, { group: 1 }),
       r("undo shutdown", String.raw`\bundo shutdown\b`, { color: "green" }),
       r("shutdown", String.raw`shutdown(?<=^\s*shutdown)\b`, { color: "red", bold: true }),
@@ -191,6 +203,8 @@ export const schemes: HlScheme[] = [
         "Interfaz",
         String.raw`\b(?:Ten-GigabitEthernet|M-GigabitEthernet|XGigabitEthernet|GigabitEthernet|FortyGigE|HundredGigE|Bridge-Aggregation|Route-Aggregation|Vlan-interface|MultiGE|400GE|200GE|100GE|50GE|40GE|25GE|10GE|XGE|FGE|HGE|MGE|GE|BAGG|RAGG|Ethernet|Eth-Trunk|Vlanif|Vbdif|Nve|LoopBack|InLoopBack|MEth|NULL|Tunnel)\s?\d+(?:[\/.:]\d+)*\b`,
         { color: "cyan" },
+        {},
+        DIGIT,
       ),
     ],
   },
@@ -199,7 +213,7 @@ export const schemes: HlScheme[] = [
     name: "Fortinet",
     description: "FortiOS, FortiSwitchOS, FortiAP y FortiExtender: config/edit/set, port1/wan1 y nivel de logs",
     rules: [
-      r("Prompt", String.raw`^[\w.\-]+(?: \([\w\-.]+\))? [#$](?=\s|$)`, { bold: true }),
+      r("Prompt", String.raw`^[\w.\-]+(?: \([\w\-.]+\))? [#$](?=\s|$)`, { bold: true }, {}, /[#$]/),
       r("Comentario", String.raw`#(?<=^\s*#).*$`, { color: "gray" }),
       r("config / end", String.raw`(?:config(?<=^\s*config)|end(?<=^\s*end))\b`, { color: "brightBlue", bold: true }),
       r("edit / next", String.raw`(?:edit(?<=^\s*edit)|next(?<=^\s*next))\b`, { color: "cyan", bold: true }),
@@ -214,7 +228,7 @@ export const schemes: HlScheme[] = [
         { color: "cyan" },
       ),
       // El texto entre comillas se pinta completo; el resultado de un login o acción manda sobre él.
-      r("Resultado negativo", String.raw`(?<=\b(?:status|action|result)=")(?:fail(?:ed|ure)?|error|denied?|blocked?|dropped|timeout|reject(?:ed)?)(?=")`, { color: "red", bold: true }),
+      r("Resultado negativo", String.raw`(?<=\b(?:status|action|result)=")(?:fail(?:ed|ure)?|error|denied?|blocked?|dropped|timeout|reject(?:ed)?)(?=")`, { color: "red", bold: true }, {}, '="'),
       r("Error de comando", String.raw`(?:Command fail(?<=^\s*Command fail)|Unknown action(?<=^\s*Unknown action)|command parse error(?<=^\s*command parse error)|Value parse error(?<=^\s*Value parse error)|node_check_object fail(?<=^\s*node_check_object fail))\b.*$`, { color: "red", bold: true }),
       r("Texto", String.raw`"[^"]*"`, { color: "brightYellow" }),
     ],
@@ -225,11 +239,11 @@ export const schemes: HlScheme[] = [
     description: "AOS-CX, ArubaOS-Switch y ArubaOS: puertos 1/1/1, lag, VSX, event log",
     rules: [
       // AOS-CX y ArubaOS-Switch "core-cx(config-if)#"; controladora "(Aruba7005) [mynode] (config) #".
-      r("Prompt", String.raw`^\([\w.\-]+\)\s*(?:\[[\w\-\/.]+\]\s*)?(?:\([\w\-]+\)\s*)?#|^[\w.\-:]+(?:\([\w\-\/.]+\))?[#>]`, { bold: true }),
+      r("Prompt", String.raw`^\([\w.\-]+\)\s*(?:\[[\w\-\/.]+\]\s*)?(?:\([\w\-]+\)\s*)?#|^[\w.\-:]+(?:\([\w\-\/.]+\))?[#>]`, { bold: true }, {}, /[#>]/),
       r("Comentario", String.raw`!(?<=^\s*!).*$`, { color: "gray" }),
       r("Error de comando", String.raw`(?:%\s(?<=^\s*%\s).*|Invalid input(?<=^\s*Invalid input).*)$`, { color: "red", bold: true }),
-      r("Log crítico", String.raw`\bLOG_(?:EMER|ALERT|CRIT|ERR)\b|^[CE](?= \d{2}\/\d{2}\/\d{2} )`, { color: "red", bold: true }),
-      r("Log warning", String.raw`\bLOG_WARN(?:ING)?\b|^W(?= \d{2}\/\d{2}\/\d{2} )`, { color: "yellow", bold: true }),
+      r("Log crítico", String.raw`\bLOG_(?:EMER|ALERT|CRIT|ERR)\b|^[CE](?= \d{2}\/\d{2}\/\d{2} )`, { color: "red", bold: true }, {}, /[_/]/),
+      r("Log warning", String.raw`\bLOG_WARN(?:ING)?\b|^W(?= \d{2}\/\d{2}\/\d{2} )`, { color: "yellow", bold: true }, {}, /[_/]/),
       r("Descripción", String.raw`\bdescription\s+(.+)$`, { color: "brightYellow", italic: true }, { group: 1 }),
       r("no shutdown", String.raw`\bno shutdown\b`, { color: "green" }),
       r("shutdown", String.raw`shutdown(?<=^\s*shutdown)\b`, { color: "red", bold: true }),
@@ -253,7 +267,7 @@ export const schemes: HlScheme[] = [
     name: "Grandstream",
     description: "Switches GWN78xx: CLI tipo Cisco con Ethernet 1/0/1 y lag",
     rules: [
-      r("Prompt", String.raw`^[\w.\-]+(?:\([\w\-\/.]+\))?[#>]`, { bold: true }),
+      r("Prompt", String.raw`^[\w.\-]+(?:\([\w\-\/.]+\))?[#>]`, { bold: true }, {}, /[#>]/),
       r("Comentario", String.raw`!(?<=^\s*!).*$`, { color: "gray" }),
       r("Error de comando", String.raw`%(?<=^\s*%)\s?.*$`, { color: "red", bold: true }),
       r("Descripción", String.raw`\bdescription\s+(.+)$`, { color: "brightYellow", italic: true }, { group: 1 }),
@@ -269,6 +283,8 @@ export const schemes: HlScheme[] = [
         "Interfaz",
         String.raw`\b(?:(?:Ethernet|GigabitEthernet|TenGigabitEthernet)\s?\d+\/\d+\/\d+|(?:lag|vlan|VLAN|Loopback)\s?\d+)\b`,
         { color: "cyan" },
+        {},
+        DIGIT,
       ),
     ],
   },
@@ -277,7 +293,7 @@ export const schemes: HlScheme[] = [
     name: "Check Point",
     description: "Gaia clish y expert: prompt, interfaces eth1-01/bond, estados de ClusterXL",
     rules: [
-      r("Prompt", String.raw`^\[Expert@[\w.\-]+(?::\d+)?\]#|^[\w.\-]+:\d+>`, { bold: true }),
+      r("Prompt", String.raw`^\[Expert@[\w.\-]+(?::\d+)?\]#|^[\w.\-]+:\d+>`, { bold: true }, {}, /[#>]/),
       // ClusterXL: "ACTIVE(!)" o "Active Attention" es un miembro activo con problemas.
       r("Cluster con problema", String.raw`\bACTIVE\(!\S*\)|\bActive Attention\b|\bDOWN\b|\bLost\b`, { color: "red", bold: true, underline: true }),
       r("Cluster activo", String.raw`\bACTIVE\b|\bActive\b`, { color: "green", bold: true }),
@@ -290,17 +306,17 @@ export const schemes: HlScheme[] = [
     name: "Común",
     description: "IPv4/IPv6, MAC, estados up/down, permit/deny y contadores de error",
     rules: [
-      r("Contadores de error > 0", ERR_COUNTERS, { color: "red", bold: true }, { ignoreCase: true }),
+      r("Contadores de error > 0", ERR_COUNTERS, { color: "red", bold: true }, { ignoreCase: true }, /[1-9]/),
       // BGP: en el resumen de vecinos (línea que empieza con la IP del vecino), "Active", "Idle" o
       // "Connect" en la columna de estado significan sesión NO establecida. Fuera de esa línea
       // "Active" es normal (HSRP, VRRP), por eso no va en los estados generales.
-      r("Vecino BGP sin establecer", String.raw`(?:Active(?<=^\s*(?:\d{1,3}\.){3}\d{1,3}\s+\d.*\sActive)|Idle(?<=^\s*(?:\d{1,3}\.){3}\d{1,3}\s+\d.*\sIdle)(?: \((?:Admin|PfxCt)\))?|Connect(?<=^\s*(?:\d{1,3}\.){3}\d{1,3}\s+\d.*\sConnect))\s*$`, { color: "red", bold: true }),
+      r("Vecino BGP sin establecer", String.raw`(?:Active(?<=^\s*(?:\d{1,3}\.){3}\d{1,3}\s+\d.*\sActive)|Idle(?<=^\s*(?:\d{1,3}\.){3}\d{1,3}\s+\d.*\sIdle)(?: \((?:Admin|PfxCt)\))?|Connect(?<=^\s*(?:\d{1,3}\.){3}\d{1,3}\s+\d.*\sConnect))\s*$`, { color: "red", bold: true }, {}, "."),
       r("Estado crítico", IF_STATE_BAD, { color: "red", bold: true }, { ignoreCase: true }),
       r("Estado transitorio", IF_STATE_WARN, { color: "yellow" }, { ignoreCase: true }),
       r("Estado OK", IF_STATE_OK, { color: "green" }, { ignoreCase: true }),
-      r("MAC", MAC, { color: "brightMagenta" }, { ignoreCase: true }),
-      r("IPv4", IPV4, { color: "magenta" }),
-      r("IPv6", IPV6, { color: "magenta" }, { ignoreCase: true }),
+      r("MAC", MAC, { color: "brightMagenta" }, { ignoreCase: true }, /[:.-]/),
+      r("IPv4", IPV4, { color: "magenta" }, {}, "."),
+      r("IPv6", IPV6, { color: "magenta" }, { ignoreCase: true }, ":"),
     ],
   },
 ];
@@ -331,6 +347,47 @@ export interface Compiled {
   strikes?: number;
   /** Desactivada por lenta en esta sesión. */
   dead?: boolean;
+  /**
+   * Filtro previo: condición necesaria para que la regla coincida en una línea, mucho más barata que
+   * la expresión. Texto = debe aparecer tal cual (en minúsculas si `fold`, contra la línea en
+   * minúsculas); RegExp sin `g` = debe encontrar algo. Sin él, la regla se evalúa siempre.
+   */
+  need?: string | RegExp;
+  fold?: boolean;
+}
+
+/**
+ * Texto que toda coincidencia de `pattern` contiene, derivado con certeza, o null. Solo se toma el
+ * literal con que empieza el patrón (tras `^`, `\b` o `\B`, que no consumen texto) y se descarta
+ * cualquier patrón con `|` (una alternativa podría no contenerlo). Un cuantificador tras el literal
+ * se lleva su último carácter (`ab?` exige solo "a"). Sin distinguir mayúsculas, solo con ASCII:
+ * fuera de `u`, JavaScript no iguala un carácter no ASCII con uno ASCII, así que basta comparar
+ * contra la línea en minúsculas (ver `runs`).
+ */
+export function requiredLiteral(pattern: string, ignoreCase: boolean): string | null {
+  if (pattern.includes("|")) return null;
+  let i = 0;
+  while (pattern[i] === "^" || (pattern[i] === "\\" && (pattern[i + 1] === "b" || pattern[i + 1] === "B"))) i += pattern[i] === "^" ? 1 : 2;
+  let lit = "";
+  for (; i < pattern.length; i++) {
+    const c = pattern[i];
+    if (c === "\\") {
+      const e = pattern[i + 1];
+      // Solo `\` + puntuación ASCII es ese carácter literal (\. \- \/ \( ...); letras y dígitos son clases,
+      // anclas o referencias.
+      if (e === undefined || !/[!-/:-@[-`{-~]/.test(e)) break;
+      lit += e;
+      i++;
+      continue;
+    }
+    if ("^$.|?*+()[]{}".includes(c)) {
+      if ("?*+{".includes(c)) lit = lit.slice(0, -1);
+      break;
+    }
+    lit += c;
+  }
+  if (!lit || (ignoreCase && /[^\x20-\x7e]/.test(lit))) return null;
+  return ignoreCase ? lit.toLowerCase() : lit;
 }
 
 function sgrColor(value: string, bg: boolean): string | null {
@@ -500,7 +557,12 @@ export function compile(rules: HlRule[], theme?: ITheme): Compiled[] {
     if (user && (riskyRegex(rule.pattern, !!rule.ignoreCase) || slowRules.has(key))) continue;
     const { on, off } = sgr(rule.style ?? {}, theme);
     if (on === "\x1b[m") continue;
+    // Declarado en las integradas (revisado y con prueba diferencial) o derivado con certeza.
+    let need = (!user && NEED.get(rule)) || requiredLiteral(rule.pattern, !!rule.ignoreCase) || undefined;
+    const fold = typeof need === "string" && !!rule.ignoreCase && /[a-z]/i.test(need);
+    if (fold) need = (need as string).toLowerCase();
     out.push({
+      ...(need !== undefined ? { need, fold } : {}),
       // El flag "d" (índices de grupos) es caro en V8: solo para reglas que pintan un grupo.
       re: new RegExp(rule.pattern, flags),
       style: rule.style,
@@ -513,6 +575,8 @@ export function compile(rules: HlRule[], theme?: ITheme): Compiled[] {
   return out;
 }
 
+let ownerBuf = new Int16Array(1024);
+
 /**
  * Asigna a cada carácter la primera regla que lo cubre (las reglas anteriores tienen
  * prioridad) y devuelve tramos [inicio, fin, índiceRegla]. Las reglas del usuario solo miran
@@ -521,14 +585,27 @@ export function compile(rules: HlRule[], theme?: ITheme): Compiled[] {
  */
 export function runs(line: string, rules: Compiled[]): [number, number, number][] {
   if (!line || !rules.length) return [];
-  const owner = new Int16Array(line.length).fill(-1);
-  rules.forEach((rule, i) => {
+  // Un solo arreglo para todas las líneas (antes uno nuevo por línea): `runs` es síncrona y no se anida.
+  if (ownerBuf.length < line.length) ownerBuf = new Int16Array(Math.max(line.length, ownerBuf.length * 2));
+  const owner = ownerBuf;
+  owner.fill(-1, 0, line.length);
+  /** La línea en minúsculas, solo si alguna regla sin distinguir mayúsculas la pide. */
+  let lower: string | undefined;
+  for (let i = 0; i < rules.length; i++) {
+    const rule = rules[i];
     if (rule.user) {
-      if (rule.dead || line.length > USER_MAX_LINE) return;
+      if (rule.dead || line.length > USER_MAX_LINE) continue;
       if (rule.key && slowRules.has(rule.key)) {
         rule.dead = true;
-        return;
+        continue;
       }
+    }
+    // Filtro previo: si falta lo que toda coincidencia exige, la regla no puede coincidir aquí.
+    const need = rule.need;
+    if (need !== undefined && !(typeof need === "string" ? (rule.fold ? (lower ??= line.toLowerCase()) : line).includes(need) : need.test(line))) {
+      // Para el presupuesto de tiempo cuenta como una ejecución rápida (como antes, sin filtro).
+      if (rule.user) rule.strikes = 0;
+      continue;
     }
     const t0 = rule.user ? performance.now() : 0;
     rule.re.lastIndex = 0;
@@ -544,7 +621,7 @@ export function runs(line: string, rules: Compiled[]): [number, number, number][
       if (rule.user && performance.now() - t0 > SLOW_LINE_MS) break;
     }
     if (rule.user) chargeTime(rule, performance.now() - t0);
-  });
+  }
   const out: [number, number, number][] = [];
   let start = 0;
   for (let k = 1; k <= line.length; k++) {
