@@ -698,10 +698,7 @@ pub fn call(ctx: &Ctx, host: &dyn Host, name: &str, args: Option<&Value>) -> Res
         "open_session" => return Ok(open_session(ctx, host, &a)),
         TOPO_DIFF_TOOL => diff_topology(host, &a),
         LAB_LIST_TOOL => list_procedures(host, &a),
-        DISCOVER_TOOL => return Ok(discover_topology(ctx, host, &a)),
-        LAB_TOOL => return Ok(run_procedure(ctx, host, &a)),
-        NOTE_CREATE_TOOL => return Ok(create_note(ctx, host, &a)),
-        NOTE_APPEND_TOOL => return Ok(append_note(ctx, host, &a)),
+        DISCOVER_TOOL | LAB_TOOL | NOTE_CREATE_TOOL | NOTE_APPEND_TOOL => return Ok(action(ctx, host, name, &a)),
         _ => Err("Herramienta desconocida".into()),
     };
     // Lecturas: una línea de auditoría sin argumentos (pueden traer texto del agente).
@@ -710,8 +707,41 @@ pub fn call(ctx: &Ctx, host: &dyn Host, name: &str, args: Option<&Value>) -> Res
     Ok(res)
 }
 
+thread_local! {
+    /// La solicitud en curso (cada una se atiende en un hilo) ya dejó su línea de auditoría.
+    static AUDITED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Acciones de agentes: si se rechazan antes del diálogo (procedimiento inexistente, variables secretas
+/// o desconocidas, plan de descubrimiento con error, nombre de nota inválido…) también queda una línea
+/// de auditoría («invalido») con qué se pidió y el motivo; lo que decide `gate`, `precheck` o
+/// `note_gate` ya lo registran ellos.
+fn action(ctx: &Ctx, host: &dyn Host, tool: &str, a: &Args) -> Result<Out, String> {
+    AUDITED.with(|f| f.set(false));
+    let r = match tool {
+        DISCOVER_TOOL => discover_topology(ctx, host, a),
+        LAB_TOOL => run_procedure(ctx, host, a),
+        NOTE_CREATE_TOOL => create_note(ctx, host, a),
+        _ => append_note(ctx, host, a),
+    };
+    if let Err(e) = &r {
+        if !AUDITED.with(|f| f.get()) {
+            let text = |k: &str| a.0.get(k).and_then(Value::as_str).map(|s| crate::mcp_audit::clean(s, MAX_NOTE_NAME)).unwrap_or_default();
+            let what = match tool {
+                DISCOVER_TOOL => "descubrir vecinos".to_string(),
+                LAB_TOOL => format!("procedimiento «{}»", text("name")),
+                _ => format!("nota «{}»", text("name")),
+            };
+            let conn = a.0.get("connection_id").and_then(Value::as_str).filter(|id| valid_conn_id(id));
+            audit(ctx, host, tool, conn, None, Some(&format!("{what}: {e}")), None, "invalido");
+        }
+    }
+    r
+}
+
 #[allow(clippy::too_many_arguments)]
 fn audit(ctx: &Ctx, host: &dyn Host, tool: &str, conn: Option<&str>, target: Option<&str>, command: Option<&str>, risk: Option<&str>, decision: &str) {
+    AUDITED.with(|f| f.set(true));
     if !ctx.cfg.audit {
         return;
     }
@@ -3612,5 +3642,42 @@ mod tests {
         leak(&v.to_string());
         let l = call_ok(&cfg(), &h, LAB_LIST_TOOL, json!({})).text;
         leak(&l);
+    }
+
+    /// B4: los rechazos antes del diálogo también se auditan (una sola línea por solicitud).
+    #[test]
+    fn pre_dialog_rejections_are_audited() {
+        let check = |h: &FakeHost, args: Value, tool: &str, needle: &str| {
+            let n = h.audits.lock().unwrap().len();
+            call_err(&acts(), h, tool, args);
+            let a = h.audits.lock().unwrap();
+            assert_eq!(a.len(), n + 1, "{tool} {needle}: una línea");
+            let last = a.last().unwrap();
+            assert_eq!(last["decision"], "invalido", "{last}");
+            assert!(last["command"].as_str().unwrap().contains(needle), "{last}");
+        };
+        let h = FakeHost::new();
+        check(&h, json!({ "connection_id": "t1#1", "name": "no-existe" }), LAB_TOOL, "no-existe");
+        check(&h, json!({ "connection_id": "t1#1", "name": "clave", "variables": { "password": "x1" } }), LAB_TOOL, "secretas");
+        check(&h, vlan_args(json!({ "variables": { "vlan": "20", "nombre": "voz", "otra": "x" } })), LAB_TOOL, "desconocida");
+        check(&h, vlan_args(json!({ "variables": { "vlan": "20\nreload", "nombre": "voz" } })), LAB_TOOL, "variables.vlan");
+        check(&h, json!({ "name": "../fuera", "content": "x" }), NOTE_CREATE_TOOL, "inválido");
+        check(&h, json!({ "name": "no-existe", "text": "x" }), NOTE_APPEND_TOOL, "No existe");
+        let mut bad = FakeHost::new();
+        bad.ui_bad_line = true;
+        check(&bad, json!({ "connection_id": "t1#1" }), DISCOVER_TOOL, "no se envió nada");
+        let mut off = FakeHost::new();
+        off.topo_off = true;
+        check(&off, json!({ "connection_id": "t1#1" }), DISCOVER_TOOL, "desactivado");
+        // Lo que ya registra su propia decisión no se duplica.
+        let ro = FakeHost::new();
+        call_err(&acts(), &ro, LAB_TOOL, json!({ "connection_id": "t2#1", "name": "estado" }));
+        let a = ro.audits.lock().unwrap();
+        assert_eq!((a.len(), a[0]["decision"].as_str()), (1, Some("solo_lectura")));
+        drop(a);
+        let no = FakeHost::new();
+        *no.verdict.lock().unwrap() = Verdict { kind: VerdictKind::Rejected, risk: Some("change".into()) };
+        call_err(&acts(), &no, LAB_TOOL, vlan_args(json!({})));
+        assert_eq!(no.audits.lock().unwrap().iter().filter(|e| e["tool"] == LAB_TOOL).count(), 1);
     }
 }
