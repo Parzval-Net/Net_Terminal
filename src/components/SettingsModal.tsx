@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { ArrowLeftRight, BellRing, Blocks, Bot, FolderOpen, Highlighter, Info, KeyRound, Palette, ScrollText, Search, SquareTerminal, X } from "lucide-react";
 import { openUrl } from "@tauri-apps/plugin-opener";
@@ -9,7 +9,8 @@ import { AiSettings } from "./AiSettings";
 import type { ConsultWindow } from "../lib/mcpWindow";
 import { useDragResize } from "../lib/useDragResize";
 import { useModal } from "../lib/useModal";
-import { Item, Segmented, Switch } from "./controls";
+import { Item, Segmented, SettingFocusContext, Switch } from "./controls";
+import { type SettingEntry, type SettingsSection, fold, searchSettings } from "../lib/settingsIndex";
 import type { ITheme } from "@xterm/xterm";
 import { HighlightSettings } from "./HighlightSettings";
 import { AlertSettings } from "./AlertSettings";
@@ -20,7 +21,7 @@ import { Settings, UpdateInfo, defaultSettings } from "../lib/settings";
 import { Session } from "../types";
 import { MIN_CONTRAST_VALUES } from "../lib/theme";
 import { TermThemeGallery } from "./SchemeManager";
-import { zoomLabel } from "../lib/platform";
+import { wheelZoomLabel, zoomInLabel, zoomOutLabel, zoomResetLabel } from "../lib/platform";
 import { GHOST_COLORS, GHOST_STYLES, type GhostColor, type GhostStyle, LIST_KEYS, type ListKey, TIP_TIMES, clearUsage } from "../lib/suggest";
 
 import { plural } from "../lib/plural";
@@ -45,7 +46,7 @@ interface Props {
   onClose: () => void;
 }
 
-export type Section = "appearance" | "highlight" | "terminal" | "alerts" | "modules" | "ai" | "credentials" | "data" | "sessions" | "about";
+export type Section = SettingsSection;
 
 const MODULES: [ModuleId, string, string][] = [
   ["monitor", "Monitoreo", "Sondas ICMP/TCP con gráfico y alarma sonora"],
@@ -152,11 +153,22 @@ export function SettingsModal({
     s.mcpEnabled && "la configuración del servidor MCP (se apaga y su token se borra)",
   ].filter((x): x is string => !!x);
   const [query, setQuery] = useState("");
-  const q = query.trim().toLowerCase();
+  const q = fold(query.trim());
+  /** Ajustes individuales que coinciden con lo buscado (llevan a su sección y resaltan la fila). */
+  const matches = useMemo(() => searchSettings(query), [query]);
   const visible = useMemo(
-    () => (q ? sections.filter((x) => x.label.toLowerCase().includes(q) || x.keywords.includes(q)) : sections),
-    [q],
+    () =>
+      q
+        ? sections.filter((x) => fold(x.label).includes(q) || fold(x.keywords).includes(q) || matches.some((m) => m.section === x.id))
+        : sections,
+    [q, matches],
   );
+  const [focusReq, setFocusReq] = useState<{ label: string; nonce: number } | null>(null);
+  const focusSeq = useRef(0);
+  const goTo = (m: SettingEntry) => {
+    setSection(m.section);
+    setFocusReq({ label: m.label, nonce: ++focusSeq.current });
+  };
   // Al buscar se muestra la primera sección que coincide.
   useEffect(() => {
     if (q && visible.length && !visible.some((x) => x.id === section)) setSection(visible[0].id);
@@ -225,6 +237,10 @@ export function SettingsModal({
                 if (e.key === "Escape" && query) {
                   e.preventDefault();
                   setQuery("");
+                } else if (e.key === "Enter" && matches.length) {
+                  // Enter abre el primer ajuste encontrado.
+                  e.preventDefault();
+                  goTo(matches[0]);
                 }
               }}
             />
@@ -239,6 +255,7 @@ export function SettingsModal({
                   key={id}
                   onClick={(e) => {
                     setSection(id);
+                    setFocusReq(null);
                     // El foco sigue a la sección elegida. En WebKit un clic no enfoca el botón y el anillo
                     // quedaba en la sección anterior, que se leía como la activa. Abierto con el mouse,
                     // :focus-visible no dibuja anillo; con teclado, coincide con la selección.
@@ -261,6 +278,23 @@ export function SettingsModal({
               ))}
             </div>
           ))}
+          {matches.length > 0 && (
+            <div className="pb-1.5" role="group" aria-label="Ajustes encontrados">
+              <div className="hidden @[640px]:block px-2 pt-1.5 pb-1 text-[11px] font-semibold uppercase tracking-wide text-muted">Ajustes encontrados</div>
+              {matches.map((m) => (
+                <button
+                  key={`${m.section}-${m.label}`}
+                  type="button"
+                  onClick={() => goTo(m)}
+                  title={`${m.label} (${sections.find((x) => x.id === m.section)?.label})`}
+                  className="hidden @[640px]:block w-full px-2 py-1 rounded-md text-left text-muted hover:text-fg hover:bg-hover focus-visible:outline-offset-2"
+                >
+                  <span className="block truncate text-fg">{m.label}</span>
+                  <span className="block truncate text-[11px]">{sections.find((x) => x.id === m.section)?.label}</span>
+                </button>
+              ))}
+            </div>
+          )}
           {q && !visible.length && <p className="px-2 text-[11.5px] text-muted">Sin resultados</p>}
         </nav>
 
@@ -279,10 +313,8 @@ export function SettingsModal({
             </button>
           </header>
 
-          {/* Las ayudas de cada fila (Item, id terminado en -hint) muestran hasta dos líneas en vez de
-              cortarse en una: truncar dejaba "…se ab…" justo antes del dato útil. El texto completo
-              sigue en el tooltip. */}
-          <div className="flex-1 overflow-y-auto px-5 py-4 space-y-5 [&_[id$=-hint]]:whitespace-normal [&_[id$=-hint]]:line-clamp-2 [&_[id$=-hint]]:[overflow-wrap:anywhere]">
+          <SettingFocusContext.Provider value={focusReq}>
+          <div className="flex-1 overflow-y-auto px-5 py-4 space-y-5">
             {section === "appearance" && (
               <>
                 <Item label="Interfaz">
@@ -345,7 +377,7 @@ export function SettingsModal({
                   </datalist>
                 </Item>
 
-                <Item label="Tamaño" hint={`${zoomLabel}+ / ${zoomLabel}- también lo ajusta`}>
+                <Item label="Tamaño" hint={`Aumentar ${zoomInLabel} · Reducir ${zoomOutLabel} · Restablecer ${zoomResetLabel} · También ${wheelZoomLabel}`}>
                   <div className="flex items-center gap-2">
                     <input
                       type="range"
@@ -624,6 +656,7 @@ export function SettingsModal({
               </>
             )}
           </div>
+          </SettingFocusContext.Provider>
 
           <footer className="flex justify-between items-center gap-3 px-5 h-12 border-t border-line">
             {section !== "credentials" && section !== "about" ? (

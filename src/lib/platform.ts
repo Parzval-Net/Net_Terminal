@@ -10,6 +10,14 @@ export function isMod(e: KeyboardEvent): boolean {
 
 export const modLabel = isMac ? "⌘" : "Ctrl+Shift+";
 export const zoomLabel = isMac ? "⌘" : "Ctrl+Shift+";
+/**
+ * Atajos de zoom para mostrar. Las teclas «+» y «-» se nombran en Windows/Linux («Ctrl+Shift++» se lee mal):
+ * Ctrl+Shift+Más, Ctrl+Shift+Menos y Ctrl+Shift+0.
+ */
+export const zoomInLabel = isMac ? "⌘+" : "Ctrl+Shift+Más";
+export const zoomOutLabel = isMac ? "⌘-" : "Ctrl+Shift+Menos";
+export const zoomResetLabel = isMac ? "⌘0" : "Ctrl+Shift+0";
+export const wheelZoomLabel = isMac ? "⌘+rueda" : "Ctrl+rueda";
 /** Atajo de "Cerrar todas las pestañas" para mostrar en la interfaz. */
 export const closeAllLabel = isMac ? "⌘⇧W" : "Ctrl+Shift+Alt+W";
 /**

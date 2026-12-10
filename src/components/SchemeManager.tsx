@@ -9,6 +9,7 @@ import { MAX_SCHEMES, MAX_SCHEME_NAME, addImported, cleanName, newSchemeId, remo
 import { FORMAT_LABEL, MAX_IMPORT_BYTES, type ImportResult, SchemeImportError, importSchemes } from "../lib/schemeImport";
 import { plural } from "../lib/plural";
 import { useModal } from "../lib/useModal";
+import { useSettingFocus } from "./controls";
 import type { Session } from "../types";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { ThemeCard } from "./SchemeGallery";
@@ -89,8 +90,9 @@ export function TermThemeGallery({
   };
   const usedBy = (id: string) => sessions.filter((x) => x.term_theme === id).length;
 
+  const focus = useSettingFocus("Tema de terminal");
   return (
-    <div role="group" aria-labelledby="term-theme-label">
+    <div ref={focus.ref} role="group" aria-labelledby="term-theme-label" className={focus.className}>
       <div className="mb-2 flex items-center justify-between gap-2">
         <div id="term-theme-label" className="text-[12px] font-medium text-muted">Tema de terminal</div>
         <button
