@@ -222,17 +222,14 @@ const req = (detail, over = {}) => ({ tool: "run_command", detail, connection: "
   assert.ok(/setWindows\(\[\]\), \[settings\.mcpToken\]/.test(hook), "cambiar el token revoca las ventanas");
 }
 
-// ---------- Acciones de agentes: procedimiento y descubrimiento como lote; notas nunca ----------
+// ---------- Acciones de agentes: nunca por ventana (siempre el diálogo) ----------
 {
   const list = W.grantWindow([], who, 15, T0);
   const run = (tool, lines, over = {}) => W.autoApproveBatch(req(lines.join("\n"), { tool, ...over }), (x) => W.autoApprove(list, x, T0 + MIN, E));
-  for (const [tool, max] of [[W.LAB_TOOL, 50], [W.DISCOVER_TOOL, 20]]) {
-    assert.equal(W.MULTI_LINE_TOOLS[tool], max, tool);
-    assert.deepEqual(run(tool, ["show cdp neighbors detail", "show lldp neighbors detail"]), { auto: true, risk: "read" }, tool);
-    assert.equal(run(tool, ["show clock", "configure terminal"]).auto, false, tool);
-    assert.equal(run(tool, Array(max).fill("show clock")).auto, true, tool);
-    assert.equal(run(tool, Array(max + 1).fill("show clock")).auto, false, tool);
-    assert.equal(run(tool, ["show clock"], { client_key: "k2" }).auto, false, tool);
+  for (const tool of [W.LAB_TOOL, W.DISCOVER_TOOL]) {
+    assert.equal(W.MULTI_LINE_TOOLS[tool], undefined, tool);
+    assert.equal(run(tool, ["show cdp neighbors detail", "show lldp neighbors detail"]).auto, false, tool);
+    assert.equal(run(tool, ["show clock"]).auto, false, tool);
     // El diálogo no ofrece abrir la ventana desde una acción.
     assert.equal(W.canOfferWindowFor(req("show clock", { tool })), false, tool);
     assert.equal(W.sendsCommands(tool), true, tool);
@@ -243,10 +240,11 @@ const req = (detail, over = {}) => ({ tool: "run_command", detail, connection: "
     assert.equal(W.canOfferWindowFor(req("show clock", { tool })), false, tool);
     assert.equal(W.sendsCommands(tool), false, tool);
   }
-  // Las mismas herramientas y topes que window_lines en mcp_tools.rs.
+  // Las mismas herramientas y topes que window_lines en mcp_tools.rs: solo las de comandos y el lote.
   const rs = readFileSync(new URL("../../src-tauri/src/mcp_tools.rs", import.meta.url), "utf8");
-  assert.ok(/MAX_LAB_LINES: usize = 50;/.test(rs) && /MAX_DISCOVERY: usize = 20;/.test(rs) && /MAX_BATCH: usize = 10;/.test(rs));
-  assert.ok(/LAB_TOOL => Some\(MAX_LAB_LINES\)/.test(rs) && /DISCOVER_TOOL => Some\(MAX_DISCOVERY\)/.test(rs));
+  const wl = rs.match(/pub fn window_lines[\s\S]*?\n}/)[0];
+  assert.ok(/MAX_BATCH: usize = 10;/.test(rs) && /BATCH_TOOL => Some\(MAX_BATCH\)/.test(wl));
+  assert.ok(!/LAB_TOOL|DISCOVER_TOOL|NOTE_/.test(wl), "window_lines no incluye acciones de agentes");
 }
 
 // ---------- Riesgo por línea y oferta de la ventana ----------

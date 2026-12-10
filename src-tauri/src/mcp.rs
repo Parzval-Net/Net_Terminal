@@ -368,11 +368,10 @@ fn auto_allowed(detail: &str, risk: Option<&str>) -> bool {
     risk == Some("read") && !detail.contains(['\n', '\t']) && detail.chars().count() <= AUTO_MAX_CHARS && visible_command(detail).is_ok_and(|v| v == detail)
 }
 
-/// `auto_allowed` según la herramienta. Solo las herramientas que envían comandos de consulta admiten
-/// la ventana (`mcp_tools::window_lines`): las de una línea pasan con `auto_allowed`; las de varias
-/// (lote de `run_commands`, procedimiento de CLI Lab, descubrimiento de topología, una línea por
-/// comando como lo muestra el diálogo) pasan solo si cada línea lo cumple por separado y no superan
-/// su tope. Abrir sesiones y escribir notas nunca se aprueban por ventana.
+/// `auto_allowed` según la herramienta. Solo `run_command`, `send_command` y `run_commands` admiten la
+/// ventana (`mcp_tools::window_lines`): las de una línea pasan con `auto_allowed`; un lote, solo si cada
+/// línea lo cumple por separado y no supera su tope. Abrir sesiones y las acciones de agentes
+/// (procedimientos, descubrimiento y notas) nunca se aprueban por ventana.
 fn auto_allowed_for(tool: &str, detail: &str, risk: Option<&str>) -> bool {
     match mcp_tools::window_lines(tool) {
         None => false,
@@ -630,9 +629,57 @@ pub(crate) fn visible_command(raw: &str) -> Result<String, String> {
     Ok(cmd.to_string())
 }
 
-/// Caracteres de ancho cero o de dirección Unicode: pueden ocultar o reordenar lo que se ve.
+/// Caracteres que no se ven o cambian lo que se ve, por categoría Unicode (tabla de Unicode 17): formato
+/// (Cf: ancho cero, dirección, guion virtual, «tag»…), separadores de línea y párrafo (Zl, Zp) y uso
+/// privado (Co); Cs no existe en `char`. Más los selectores de variante y los rellenos que se dibujan
+/// vacíos (U+034F, U+115F, U+1160, U+3164, U+FFA0). Los de control (Cc) se revisan aparte, porque un
+/// comando puede traer salto de línea y tabulador: ver `hidden_char`. La interfaz aplica la misma regla
+/// con `\p{…}` (`src/lib/hiddenChars.ts`); `scripts/tests/hiddenChars.test.mjs` compara esta tabla con
+/// las categorías de Node punto por punto.
+// HIDDEN_RANGES:inicio
+pub(crate) const HIDDEN_RANGES: &[(u32, u32)] = &[
+    (0x00AD, 0x00AD),
+    (0x034F, 0x034F),
+    (0x0600, 0x0605),
+    (0x061C, 0x061C),
+    (0x06DD, 0x06DD),
+    (0x070F, 0x070F),
+    (0x0890, 0x0891),
+    (0x08E2, 0x08E2),
+    (0x115F, 0x1160),
+    (0x180B, 0x180F),
+    (0x200B, 0x200F),
+    (0x2028, 0x202E),
+    (0x2060, 0x2064),
+    (0x2066, 0x206F),
+    (0x3164, 0x3164),
+    (0xE000, 0xF8FF),
+    (0xFE00, 0xFE0F),
+    (0xFEFF, 0xFEFF),
+    (0xFFA0, 0xFFA0),
+    (0xFFF9, 0xFFFB),
+    (0x110BD, 0x110BD),
+    (0x110CD, 0x110CD),
+    (0x13430, 0x1343F),
+    (0x1BCA0, 0x1BCA3),
+    (0x1D173, 0x1D17A),
+    (0xE0001, 0xE0001),
+    (0xE0020, 0xE007F),
+    (0xE0100, 0xE01EF),
+    (0xF0000, 0xFFFFD),
+    (0x100000, 0x10FFFD),
+];
+// HIDDEN_RANGES:fin
+
+/// Carácter que no se ve o cambia lo que se ve (sin contar los de control): `HIDDEN_RANGES`.
 pub(crate) fn invisible_char(c: char) -> bool {
-    matches!(c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}')
+    let u = c as u32;
+    HIDDEN_RANGES.iter().any(|&(a, b)| (a..=b).contains(&u))
+}
+
+/// Invisible o de control (Cc): lo que no puede ir en un nombre de nota ni en un valor de una línea.
+pub(crate) fn hidden_char(c: char) -> bool {
+    c.is_control() || invisible_char(c)
 }
 
 fn rpc_error(id: Value, code: i64, message: &str) -> Value {
@@ -887,7 +934,7 @@ mod tests {
         assert_eq!(visible_command("show ver\r\nshow clock \n").unwrap(), "show ver\nshow clock");
         // Un "\r" suelto es otra línea: se muestra como tal en la aprobación.
         assert_eq!(visible_command("show clock\rreload").unwrap(), "show clock\nreload");
-        for bad in ["show ver\x15reload", "show\x08\x08", "a\x1b[2Kb", "show \u{202E}daolr", "x\u{200B}y", ""] {
+        for bad in ["show ver\x15reload", "show\x08\x08", "a\x1b[2Kb", "show \u{202E}daolr", "x\u{200B}y", "", "show\u{061C}x", "show\u{2060}x", "sh\u{00AD}ow", "x\u{180E}", "x\u{FE0F}", "x\u{E0041}", "x\u{2028}y", "x\u{E000}"] {
             assert!(visible_command(bad).is_err(), "{bad:?}");
         }
         assert!(visible_command("interface Gi0/1\n\tdescription uplink").is_ok());
@@ -1419,20 +1466,20 @@ mod tests {
         assert!(srv.approvals.lock().unwrap().is_empty());
     }
 
-    /// Acciones de agentes: la ventana solo vale para un procedimiento o un descubrimiento cuyas líneas
-    /// califican todas (y dentro de su tope); nunca para notas ni para herramientas desconocidas.
+    /// Acciones de agentes: la ventana nunca las aprueba (ni un procedimiento o un descubrimiento con todas
+    /// sus líneas de consulta, ni notas, ni herramientas desconocidas); el usuario sí.
     #[test]
-    fn window_never_writes_notes_and_needs_every_action_line_to_qualify() {
+    fn window_never_approves_agent_actions() {
         let srv = Arc::new(McpServer::default());
         let known = Client { key: "k".into(), name: "A".into(), version: String::new() };
         let ok = "show cdp neighbors detail\nshow lldp neighbors detail";
         for tool in [mcp_tools::LAB_TOOL, mcp_tools::DISCOVER_TOOL] {
-            assert_eq!(decide_round(&srv, &known, tool, ok, true, true, Some("read")).kind, VerdictKind::AutoWindow, "{tool}");
-            assert_eq!(decide_round(&srv, &known, tool, ok, true, true, Some("change")).kind, VerdictKind::Rejected, "{tool}");
-            assert_eq!(decide_round(&srv, &known, tool, "show clock\n\tshow version", true, true, Some("read")).kind, VerdictKind::Rejected, "{tool}");
+            assert_eq!(decide_round(&srv, &known, tool, ok, true, true, Some("read")).kind, VerdictKind::Rejected, "{tool}");
+            assert_eq!(decide_round(&srv, &known, tool, "show clock", true, true, Some("read")).kind, VerdictKind::Rejected, "{tool}");
+            assert_eq!(decide_round(&srv, &known, tool, ok, true, false, Some("read")).kind, VerdictKind::Approved, "{tool}: el usuario sí puede aprobar");
         }
-        let many = ["show clock"; mcp_tools::MAX_LAB_LINES + 1].join("\n");
-        assert_eq!(decide_round(&srv, &known, mcp_tools::LAB_TOOL, &many, true, true, Some("read")).kind, VerdictKind::Rejected);
+        // run_commands conserva la ventana.
+        assert_eq!(decide_round(&srv, &known, mcp_tools::BATCH_TOOL, ok, true, true, Some("read")).kind, VerdictKind::AutoWindow);
         for tool in [mcp_tools::NOTE_CREATE_TOOL, mcp_tools::NOTE_APPEND_TOOL, "open_session", "otra"] {
             assert_eq!(decide_round(&srv, &known, tool, "show clock", true, true, Some("read")).kind, VerdictKind::Rejected, "{tool}");
             assert_eq!(decide_round(&srv, &known, tool, "show clock", true, false, None).kind, VerdictKind::Approved, "{tool}: el usuario sí puede aprobar");

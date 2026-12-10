@@ -35,7 +35,7 @@ interface Params {
 }
 
 /** Consultas de acciones de agentes (topología, CLI Lab y notas): se responden en mcpActions.ts, que se carga bajo demanda. */
-const ACTION_KINDS = new Set(["topology_plan", "topology_merge", "topology_diff", "lab_parse", "lab_prepare", "lab_error", "lab_done", "note_saved"]);
+const ACTION_KINDS = new Set(["topology_plan", "topology_merge", "topology_diff", "lab_parse", "lab_prepare", "lab_error", "tab_claim", "tab_release", "note_saved"]);
 
 export function useMcp({ settings, tabs, states, controllers, catalog, monitors, sessionsRef, openTab, toast, toastFail, update }: Params) {
   const [status, setStatus] = useState("");
@@ -144,7 +144,7 @@ export function useMcp({ settings, tabs, states, controllers, catalog, monitors,
                   return t ? { tab: t, connected: c.states[t.id]?.status === "connected" } : undefined;
                 },
                 onTopo: (f: (t: Topology) => Topology) => c.update((s) => ({ topology: f(s.topology) })),
-                noteSaved: (name) => window.dispatchEvent(new CustomEvent("nt-note-saved", { detail: { name } })),
+                noteSaved: (name, appended) => window.dispatchEvent(new CustomEvent("nt-note-saved", { detail: { name, appended } })),
               }),
             )
             .then((data) => {

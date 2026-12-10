@@ -101,6 +101,20 @@ pub fn read(dir: &Path, name: &str) -> Result<String, String> {
     Ok(String::from_utf8(bytes).unwrap_or_else(|e| e.into_bytes().iter().map(|&b| b as char).collect()))
 }
 
+/// Error de `create` cuando la nota ya existe.
+pub const EXISTS: &str = "Ya existe una nota con ese nombre";
+
+/// Crea una nota nueva sin reemplazar nunca otra: falla si hay una protegida con ese nombre o si el
+/// archivo ya existe para el sistema de archivos (mayúsculas o normalización plegadas en APFS/NTFS,
+/// o una creación simultánea). La decide el sistema de archivos en el momento de crear (`write_new`).
+pub fn create(dir: &Path, name: &str, content: &str) -> Result<(), String> {
+    fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    if is_protected(dir, name) {
+        return Err(EXISTS.into());
+    }
+    dfs::write_new(&file_for(dir, name)?, content.as_bytes()).map_err(|e| if e == seal::ALREADY_EXISTS { EXISTS.to_string() } else { e })
+}
+
 pub fn save(dir: &Path, name: &str, content: &str) -> Result<(), String> {
     // Nunca se escribe en claro una nota protegida (p. ej. un autoguardado tardío).
     if is_protected(dir, name) {

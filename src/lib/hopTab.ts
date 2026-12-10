@@ -35,7 +35,7 @@ export const FILL_SETTLE_MS = 400;
 export const MAX_ROUTE_STEPS = 8;
 
 // Saltos en curso y aviso al cerrar Herramientas: en un módulo liviano que App importa directo.
-export { runningHops, setRunningHops, hopCloseNote, setTopoTabGuard, topoTabGuard } from "./hopRegistry";
+export { runningHops, setRunningHops, hopCloseNote, setTopoTabGuard, topoTabGuard, markHopTab, syncHopTabs } from "./hopRegistry";
 
 /** Sesión de la pestaña de salto: la misma del pivote, sin reconectar sola ni repetir comandos de inicio. */
 export function hopTabSession(base: Session, title: string): Session {

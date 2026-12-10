@@ -87,6 +87,28 @@ sw-a#`;
   H.setTopoTabGuard(null);
 }
 
+// ---------- B2: una pestaña con salto se rechaza aunque Topología no esté montada ----------
+{
+  // Sin vista de Topología (Herramientas cerrada): no hay chequeo publicado, pero el registro del módulo sí.
+  H.setTopoTabGuard(null);
+  H.markHopTab("tab1");
+  assert.match(A.topologyPlan(ctx(), { connection_id: "c1" }).error, /salto/);
+  assert.match(A.tabClaim(ctx(), { connection_id: "c1", token: "t-salto", purpose: "topology" }).error, /salto/);
+  // Topología montada: una ruta de vuelta en el origen la libera, salvo con un salto en curso.
+  H.syncHopTabs({ tab1: { steps: [] } }, ["tab1"]);
+  assert.ok(H.isHopTab("tab1"));
+  H.syncHopTabs({ tab1: { steps: [] } });
+  assert.ok(!H.isHopTab("tab1"));
+  H.syncHopTabs({ tab1: { steps: [{ name: "sw-b" }] } });
+  assert.ok(H.isHopTab("tab1"));
+  H.syncHopTabs({ tab1: { steps: [] } });
+  // Un CLI Lab (u otra acción de agente) en la pestaña también la rechaza.
+  assert.equal(L.claimTab("t-lab", "tab1"), undefined);
+  assert.match(A.topologyPlan(ctx(), { connection_id: "c1" }).error, /CLI Lab/);
+  L.releaseClaim("t-lab");
+  assert.ok(!A.topologyPlan(ctx(), { connection_id: "c1" }).error);
+}
+
 // ---------- Fusión: la misma del botón (mergeNeighbors con alcance) y un resumen ----------
 {
   const c = ctx();
@@ -148,19 +170,27 @@ const VLAN = "! Crea una VLAN\nconfigure terminal\nvlan {{vlan}}\n name {{nombre
   assert.deepEqual(r.lines.map((l) => l.line), ["configure terminal", "vlan 20", " name voz", "end", "write memory"]);
   assert.deepEqual(r.lines.map((l) => l.save), [false, false, false, false, true]);
   assert.ok(r.lines.every((l) => ["read", "change", "disruptive"].includes(l.risk)));
-  // Mientras corre, la pestaña es de CLI Lab: no se inicia otro ni se mezcla un envío.
-  assert.ok(L.isLabRunning() && L.labOwns("tab1") && !L.labOwns("tab2"));
-  assert.match(A.labPrepare(c, { connection_id: "c1", text: VLAN, values: { vlan: "20", nombre: "voz" } }).error, /en curso/);
-  await assert.rejects(L.runLab([], ["show clock"], {}), /agente/);
-  // Solo la conexión que lo marcó lo libera.
-  await A.answerAction("lab_done", { connection_id: "otra" }, c);
-  assert.ok(L.isLabRunning());
-  await A.answerAction("lab_done", { connection_id: "c1" }, c);
-  assert.ok(!L.isLabRunning() && !L.labOwns("tab1"));
-  // La marca vence sola por si el backend nunca avisa.
-  L.markAgentLab("tab1", Date.now() - L.AGENT_LAB_MAX_MS - 1);
-  assert.ok(!L.isLabRunning());
-  L.clearAgentLab();
+  // B1: preparar (y esperar la aprobación) no toma la pestaña.
+  assert.ok(!L.labOwns("tab1") && !L.isLabRunning());
+  // Aprobado, el backend la toma con su token: solo esa pestaña, nunca un bloqueo global.
+  assert.equal(await A.answerAction("tab_claim", { connection_id: "c1", token: "tok-1", purpose: "lab" }, c), true);
+  assert.ok(L.labOwns("tab1") && !L.labOwns("tab2") && !L.isLabRunning());
+  assert.match(A.labPrepare(c, { connection_id: "c1", text: VLAN, values: { vlan: "20", nombre: "voz" } }).error, /usando esa pestaña/);
+  assert.match((await A.answerAction("tab_claim", { connection_id: "c1", token: "tok-2", purpose: "lab" }, c)).error, /agente/);
+  await assert.rejects(L.runLab([{ tabId: "tab1", name: "sw-a" }], ["show clock"], {}), /agente/);
+  // Otro token no la libera; el suyo sí.
+  await A.answerAction("tab_release", { token: "tok-2" }, c);
+  assert.ok(L.labOwns("tab1"));
+  await A.answerAction("tab_release", { token: "tok-1" }, c);
+  assert.ok(!L.labOwns("tab1"));
+  // Una toma que llega después de su liberación (la consulta venció en el backend) no se acepta.
+  await A.answerAction("tab_release", { token: "tok-tarde" }, c);
+  assert.match((await A.answerAction("tab_claim", { connection_id: "c1", token: "tok-tarde", purpose: "lab" }, c)).error, /terminó/);
+  assert.ok(!L.labOwns("tab1"));
+  // La toma vence sola por si el backend nunca avisa.
+  assert.equal(L.claimTab("tok-viejo", "tab1", Date.now() - L.AGENT_CLAIM_MAX_MS - 1), undefined);
+  assert.ok(!L.labOwns("tab1"));
+  L.releaseClaim("tok-viejo");
 }
 {
   const c = ctx();

@@ -27,6 +27,7 @@ const DECISION: Record<string, string> = {
   solo_lectura: "Solo lectura",
   bloqueado: "Bloqueado",
   sin_aprobacion: "Sin aprobación",
+  invalido: "No válido (antes de preguntar)",
   error: "Error",
 };
 

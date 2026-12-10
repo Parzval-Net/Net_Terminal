@@ -92,13 +92,12 @@ const MAX_NOTE_TEXT: usize = 64 * 1024;
 const MAX_NOTE_TOTAL: usize = 512 * 1024;
 
 /// Líneas que la ventana de consultas puede aprobar por herramienta: 1 en las de un comando, el tope
-/// del lote en las de varias y None en las que nunca (abrir sesiones, notas).
+/// del lote en `run_commands` y None en las que nunca: abrir sesiones y todas las acciones de agentes
+/// (un procedimiento y un descubrimiento, que escribe en la topología, siempre se aprueban a mano).
 pub fn window_lines(tool: &str) -> Option<usize> {
     match tool {
         "run_command" | "send_command" => Some(1),
         BATCH_TOOL => Some(MAX_BATCH),
-        LAB_TOOL => Some(MAX_LAB_LINES),
-        DISCOVER_TOOL => Some(MAX_DISCOVERY),
         _ => None,
     }
 }
@@ -698,10 +697,7 @@ pub fn call(ctx: &Ctx, host: &dyn Host, name: &str, args: Option<&Value>) -> Res
         "open_session" => return Ok(open_session(ctx, host, &a)),
         TOPO_DIFF_TOOL => diff_topology(host, &a),
         LAB_LIST_TOOL => list_procedures(host, &a),
-        DISCOVER_TOOL => return Ok(discover_topology(ctx, host, &a)),
-        LAB_TOOL => return Ok(run_procedure(ctx, host, &a)),
-        NOTE_CREATE_TOOL => return Ok(create_note(ctx, host, &a)),
-        NOTE_APPEND_TOOL => return Ok(append_note(ctx, host, &a)),
+        DISCOVER_TOOL | LAB_TOOL | NOTE_CREATE_TOOL | NOTE_APPEND_TOOL => return Ok(action(ctx, host, name, &a)),
         _ => Err("Herramienta desconocida".into()),
     };
     // Lecturas: una línea de auditoría sin argumentos (pueden traer texto del agente).
@@ -710,8 +706,41 @@ pub fn call(ctx: &Ctx, host: &dyn Host, name: &str, args: Option<&Value>) -> Res
     Ok(res)
 }
 
+thread_local! {
+    /// La solicitud en curso (cada una se atiende en un hilo) ya dejó su línea de auditoría.
+    static AUDITED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Acciones de agentes: si se rechazan antes del diálogo (procedimiento inexistente, variables secretas
+/// o desconocidas, plan de descubrimiento con error, nombre de nota inválido…) también queda una línea
+/// de auditoría («invalido») con qué se pidió y el motivo; lo que decide `gate`, `precheck` o
+/// `note_gate` ya lo registran ellos.
+fn action(ctx: &Ctx, host: &dyn Host, tool: &str, a: &Args) -> Result<Out, String> {
+    AUDITED.with(|f| f.set(false));
+    let r = match tool {
+        DISCOVER_TOOL => discover_topology(ctx, host, a),
+        LAB_TOOL => run_procedure(ctx, host, a),
+        NOTE_CREATE_TOOL => create_note(ctx, host, a),
+        _ => append_note(ctx, host, a),
+    };
+    if let Err(e) = &r {
+        if !AUDITED.with(|f| f.get()) {
+            let text = |k: &str| a.0.get(k).and_then(Value::as_str).map(|s| crate::mcp_audit::clean(s, MAX_NOTE_NAME)).unwrap_or_default();
+            let what = match tool {
+                DISCOVER_TOOL => "descubrir vecinos".to_string(),
+                LAB_TOOL => format!("procedimiento «{}»", text("name")),
+                _ => format!("nota «{}»", text("name")),
+            };
+            let conn = a.0.get("connection_id").and_then(Value::as_str).filter(|id| valid_conn_id(id));
+            audit(ctx, host, tool, conn, None, Some(&format!("{what}: {e}")), None, "invalido");
+        }
+    }
+    r
+}
+
 #[allow(clippy::too_many_arguments)]
 fn audit(ctx: &Ctx, host: &dyn Host, tool: &str, conn: Option<&str>, target: Option<&str>, command: Option<&str>, risk: Option<&str>, decision: &str) {
+    AUDITED.with(|f| f.set(true));
     if !ctx.cfg.audit {
         return;
     }
@@ -1434,6 +1463,8 @@ fn discover_topology(ctx: &Ctx, host: &dyn Host, a: &Args) -> Result<Out, String
     let detail = commands.join("\n");
     let subject = format!("Descubrir vecinos para Topología (comandos de {vendor})");
     let risk = gate_with(ctx, host, DISCOVER_TOOL, &info, &session, &detail, Some(&subject), true)?;
+    // Recién aprobado se toma la pestaña: un CLI Lab o un salto que empezó mientras el usuario decidía la rechaza.
+    let _claim = claim_tab(ctx, host, DISCOVER_TOOL, &info, "topology")?;
 
     let start = Instant::now();
     let mut results = Vec::with_capacity(commands.len());
@@ -1497,6 +1528,71 @@ fn discover_topology(ctx: &Ctx, host: &dyn Host, a: &Args) -> Result<Out, String
     })))
 }
 
+/// Clave con la que se comparan nombres de nota: minúsculas, sin tildes ni marcas combinantes, `ſ` como
+/// `s` y sin caracteres invisibles. Junta lo que APFS o NTFS tratan como el mismo archivo (mayúsculas,
+/// NFC y NFD) y lo que se ve igual; más amplia que el plegado del sistema («mañana» y «manana» chocan),
+/// a propósito: ante la duda se rechaza.
+fn name_key(s: &str) -> String {
+    s.chars()
+        .filter(|c| !('\u{0300}'..='\u{036F}').contains(c) && !crate::mcp::hidden_char(*c))
+        .flat_map(char::to_lowercase)
+        .map(|c| match c {
+            'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' => 'a',
+            'ç' => 'c',
+            'è' | 'é' | 'ê' | 'ë' => 'e',
+            'ì' | 'í' | 'î' | 'ï' => 'i',
+            'ñ' => 'n',
+            'ò' | 'ó' | 'ô' | 'õ' | 'ö' => 'o',
+            'ù' | 'ú' | 'û' | 'ü' => 'u',
+            'ý' | 'ÿ' => 'y',
+            'ſ' => 's',
+            c => c,
+        })
+        .collect()
+}
+
+/// Notas en disco por su nombre lógico, sin filtrar nada: `.txt`, protegidas (`.ntenc`), cifradas por
+/// la carpeta (`.nte`) y restos en claro de una carpeta cifrada. Para decidir si un nombre choca con
+/// otro se mira todo lo que hay, no solo lo que lista Notas.
+fn physical_notes(dir: &Path) -> Vec<(String, bool)> {
+    let Ok(rd) = std::fs::read_dir(dir) else { return Vec::new() };
+    rd.flatten()
+        .filter_map(|e| {
+            let file = e.file_name().to_string_lossy().into_owned();
+            let file = file.strip_suffix(".nte").unwrap_or(&file).to_string();
+            if let Some(n) = file.strip_suffix(".ntenc") {
+                Some((n.to_string(), true))
+            } else {
+                file.strip_suffix(".txt").map(|n| (n.to_string(), false))
+            }
+        })
+        .collect()
+}
+
+/// Un nombre nuevo choca con alguna nota existente (protegida o no) por su clave.
+fn note_taken(existing: &[(String, bool)], name: &str) -> bool {
+    let key = name_key(name);
+    existing.iter().any(|(n, _)| name_key(n) == key)
+}
+
+/// Resuelve el nombre que pide un agente a UNA nota sin protección: debe existir con ese nombre exacto
+/// y ninguna otra (ni protegida ni un resto) puede compartir su clave; así lo que se muestra en el
+/// diálogo es la nota que se modifica y no otra que el sistema de archivos confunda con ella.
+fn resolve_note(existing: &[(String, bool)], name: &str) -> Result<(), &'static str> {
+    let key = name_key(name);
+    let same: Vec<&(String, bool)> = existing.iter().filter(|(n, _)| name_key(n) == key).collect();
+    match same.as_slice() {
+        [] => Err(NOTE_NOT_FOUND),
+        [(n, false)] if n == name => Ok(()),
+        [(_, true)] | [_] => Err(NOTE_NOT_FOUND),
+        _ if same.iter().any(|(_, p)| *p) => Err(NOTE_NOT_FOUND),
+        _ => Err(NOTE_AMBIGUOUS),
+    }
+}
+
+const NOTE_NOT_FOUND: &str = "No existe una nota sin protección con ese nombre (resources/list muestra las notas)";
+const NOTE_AMBIGUOUS: &str = "Hay varias notas cuyos nombres se confunden con ese (mayúsculas, tildes o forma Unicode): renómbralas en Notas";
+
 /// Procedimientos de CLI Lab: notas sin protección con el prefijo de CLI Lab y nombre plano, en orden
 /// alfabético (estable para paginar).
 fn procedure_notes(host: &dyn Host) -> Vec<String> {
@@ -1507,6 +1603,17 @@ fn procedure_notes(host: &dyn Host) -> Vec<String> {
         .collect();
     names.sort();
     names
+}
+
+/// Por qué un procedimiento no se puede ejecutar desde un agente por su nombre: caracteres invisibles
+/// (el diálogo mostraría otra cosa) u otra nota cuyo nombre se confunde con el suyo (mayúsculas, tildes
+/// o forma Unicode: el agente podría estar pidiendo otro).
+fn procedure_problem(all: &[(String, bool)], note: &str) -> Option<&'static str> {
+    if note.chars().any(crate::mcp::hidden_char) {
+        return Some("El nombre tiene caracteres invisibles: renómbralo en CLI Lab");
+    }
+    let key = name_key(note);
+    (all.iter().filter(|(n, _)| name_key(n) == key).count() > 1).then_some("Otra nota o procedimiento tiene un nombre que se confunde con este (mayúsculas, tildes o forma Unicode): renómbralo en CLI Lab")
 }
 
 /// Nota sin protección leída como archivo regular dentro de la carpeta de notas (sin enlaces).
@@ -1530,6 +1637,7 @@ fn max_risk(lines: &[Value]) -> Value {
 fn list_procedures(host: &dyn Host, a: &Args) -> Result<Out, String> {
     let (offset, limit) = (a.cursor()?, a.int("limit", 1, LAB_PAGE_MAX as u64, LAB_PAGE as u64)? as usize);
     let names = procedure_notes(host);
+    let all = physical_notes(&host.notes_dir());
     let (names_page, next) = page(&names, offset, limit);
     let texts: Vec<Value> = names_page.iter().map(|n| json!({ "name": n, "text": cap(&read_plain_note(host, n).unwrap_or_default(), MAX_LAB_TEXT).0 })).collect();
     let parsed = if texts.is_empty() { json!([]) } else { host.query_ui("lab_parse", json!({ "procedures": texts })).ok_or(UI_DOWN)? };
@@ -1546,7 +1654,9 @@ fn list_procedures(host: &dyn Host, a: &Args) -> Result<Out, String> {
                 .unwrap_or_default();
             let total = p.get("total").and_then(Value::as_u64).unwrap_or(lines.len() as u64);
             let secret = str_list(p.get("secretVars"), MAX_VARS, 64);
-            let note = if !secret.is_empty() {
+            let note = if let Some(p) = procedure_problem(&all, n) {
+                Some(p)
+            } else if !secret.is_empty() {
                 Some("Usa variables secretas: solo se ejecuta desde CLI Lab")
             } else if total == 0 {
                 Some("No tiene comandos")
@@ -1595,7 +1705,7 @@ fn lab_values(a: &Args) -> Result<Map<String, Value>, String> {
         if s.trim().is_empty() {
             return Err(format!("`variables.{k}` está vacía"));
         }
-        if s.chars().any(|c| c.is_control() || crate::mcp::invisible_char(c)) {
+        if s.chars().any(crate::mcp::hidden_char) {
             return Err(format!("`variables.{k}` debe ser de una sola línea, sin caracteres de control ni invisibles"));
         }
         out.insert(k.clone(), Value::String(s.to_string()));
@@ -1603,17 +1713,38 @@ fn lab_values(a: &Args) -> Result<Map<String, Value>, String> {
     Ok(out)
 }
 
-/// Mientras corre un procedimiento del agente, la interfaz trata la pestaña como ocupada por CLI Lab
-/// (no inicia CLI Lab, difusión ni envíos de la paleta): sus líneas no se mezclan. Al terminar, por
-/// cualquier camino, se libera.
-struct LabMark<'a> {
+/// Pestaña tomada para una acción ya aprobada (procedimiento o descubrimiento): mientras dura, la
+/// interfaz la trata como ocupada por CLI Lab (no recibe CLI Lab, difusión, scripts ni envíos de la
+/// paleta) y solo a ella. Se toma con un token propio de la solicitud recién después de la aprobación
+/// y se libera con ese token al salir por cualquier camino, también si la toma venció o se rechazó (la
+/// interfaz no acepta después una toma con un token ya liberado).
+struct TabClaim<'a> {
     host: &'a dyn Host,
-    id: &'a str,
+    token: String,
 }
 
-impl Drop for LabMark<'_> {
+impl Drop for TabClaim<'_> {
     fn drop(&mut self) {
-        let _ = self.host.query_ui("lab_done", json!({ "connection_id": self.id }));
+        let _ = self.host.query_ui("tab_release", json!({ "token": self.token }));
+    }
+}
+
+/// Toma la pestaña de `info` para `purpose` ("lab" o "topology"). Si la interfaz la rechaza o no
+/// responde, no se envía nada y queda en la auditoría (la aprobación ya se había registrado).
+fn claim_tab<'a>(ctx: &Ctx, host: &'a dyn Host, tool: &str, info: &ConnInfo, purpose: &str) -> Result<TabClaim<'a>, String> {
+    let token: String = crate::seal::random::<16>().iter().map(|b| format!("{b:02x}")).collect();
+    let claim = TabClaim { host, token };
+    let reply = host.query_ui("tab_claim", json!({ "connection_id": info.id, "token": claim.token, "purpose": purpose }));
+    let err = match reply {
+        None => Some("La interfaz no respondió al tomar la pestaña: no se envió nada".to_string()),
+        Some(v) => ui_error(&v).or_else(|| (v != Value::Bool(true)).then(|| "La interfaz no tomó la pestaña: no se envió nada".to_string())),
+    };
+    match err {
+        None => Ok(claim),
+        Some(e) => {
+            audit(ctx, host, tool, Some(&info.id), Some(&info.name), Some(&format!("no se envió: {e}")), None, "error");
+            Err(e)
+        }
     }
 }
 
@@ -1649,6 +1780,9 @@ fn run_procedure(ctx: &Ctx, host: &dyn Host, a: &Args) -> Result<Out, String> {
     if !procedure_notes(host).contains(&note) {
         return Err(nf());
     }
+    if let Some(p) = procedure_problem(&physical_notes(&host.notes_dir()), &note) {
+        return Err(p.into());
+    }
     let text = read_plain_note(host, &note).map_err(|_| nf())?;
     if text.chars().count() > MAX_LAB_TEXT {
         return Err("El procedimiento es demasiado largo para un agente: ejecútalo desde CLI Lab".into());
@@ -1658,8 +1792,6 @@ fn run_procedure(ctx: &Ctx, host: &dyn Host, a: &Args) -> Result<Out, String> {
     if let Some(e) = ui_error(&prep) {
         return Err(e);
     }
-    // Desde aquí la interfaz marcó la pestaña como ocupada: se libera al salir, por cualquier camino.
-    let _mark = LabMark { host, id };
     let rows = prep.get("lines").and_then(Value::as_array).cloned().unwrap_or_default();
     let texts: Vec<Value> = rows.iter().map(|r| r.get("line").cloned().unwrap_or(Value::Null)).collect();
     let lines = ui_lines(&texts, MAX_LAB_LINES, "El procedimiento")?;
@@ -1667,32 +1799,41 @@ fn run_procedure(ctx: &Ctx, host: &dyn Host, a: &Args) -> Result<Out, String> {
     let detail = lines.join("\n");
     let subject = format!("Procedimiento de CLI Lab «{}»", crate::mcp_audit::clean(name, MAX_NOTE_NAME));
     let risk = gate_with(ctx, host, LAB_TOOL, &info, &session, &detail, Some(&subject), true)?;
+    // Recién aprobado se toma la pestaña (no mientras el diálogo espera); se libera al salir.
+    let _claim = claim_tab(ctx, host, LAB_TOOL, &info, "lab")?;
 
+    // Lo que vuelve al agente pasa por el mismo enmascarado que list_procedures: un procedimiento puede
+    // traer una comunidad o una clave escrita en una línea.
+    let shown = |t: &str| mask_text(&crate::mcp_audit::clean(t, 512));
     let start = Instant::now();
     let mut results = Vec::with_capacity(lines.len());
     let mut stopped: Option<usize> = None;
     for (i, cmd) in lines.iter().enumerate() {
         let left = LAB_BUDGET.saturating_sub(start.elapsed());
         if left < Duration::from_secs(1) {
-            results.push(json!({ "command": cmd, "completed": false, "error": "Se agotó el plazo total del procedimiento (600 s): no se envió" }));
+            results.push(json!({ "command": shown(cmd), "completed": false, "error": "Se agotó el plazo total del procedimiento (600 s): no se envió" }));
             stopped = Some(i);
             break;
         }
         let r = match host.run(id, cmd, timeout.min(left), save.get(i).copied().unwrap_or(false)) {
             Ok(r) => r,
             Err(e) => {
-                results.push(json!({ "command": cmd, "completed": false, "error": e }));
+                results.push(json!({ "command": shown(cmd), "completed": false, "error": shown(&e) }));
                 stopped = Some(i);
                 break;
             }
         };
         if !r.ran {
-            results.push(json!({ "command": cmd, "completed": false, "error": r.error.unwrap_or_else(|| "No se pudo ejecutar".into()) }));
+            results.push(json!({ "command": shown(cmd), "completed": false, "error": shown(&r.error.unwrap_or_else(|| "No se pudo ejecutar".into())) }));
             stopped = Some(i);
             break;
         }
         let why = lab_failure(host, &r, cmd);
         let mut row = run_json(cmd, r, max, BATCH_MAX_CHARS);
+        row["command"] = json!(shown(cmd));
+        if let Some(e) = row["error"].as_str().map(shown) {
+            row["error"] = json!(e);
+        }
         if let Some(w) = &why {
             row["stopReason"] = json!(mask_text(&crate::mcp_audit::clean(w, 300)));
             results.push(row);
@@ -1702,10 +1843,10 @@ fn run_procedure(ctx: &Ctx, host: &dyn Host, a: &Args) -> Result<Out, String> {
         results.push(row);
     }
     host.activity(LAB_TOOL, &info.name, &subject, stopped.is_none());
-    let skipped: Vec<&String> = stopped.map(|i| lines[i + 1..].iter().collect()).unwrap_or_default();
+    let skipped: Vec<String> = stopped.map(|i| lines[i + 1..].iter().map(|l| shown(l)).collect()).unwrap_or_default();
     Ok(json_out(json!({
         "connection": info.name,
-        "procedure": name,
+        "procedure": shown(name),
         "risk": risk,
         "results": results,
         "completed": stopped.is_none(),
@@ -1714,17 +1855,25 @@ fn run_procedure(ctx: &Ctx, host: &dyn Host, a: &Args) -> Result<Out, String> {
     })))
 }
 
+/// Caracteres de un nombre de nota que crea o modifica un agente: letras y números ASCII, vocales con
+/// tilde o diéresis, ñ y ç (ya compuestas, NFC), espacio y `- _ . , ( ) [ ] # + & ' @ !`. Fuera quedan
+/// las formas que el sistema de archivos pliega o que se ven como otra (NFD, `ſ`, compatibilidad,
+/// homógrafos de otros alfabetos), así el filtro del prefijo y la comparación no se pueden esquivar.
+fn safe_note_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || " -_.,()[]#+&'@!".contains(c) || "áéíóúüñçÁÉÍÓÚÜÑÇ".contains(c)
+}
+
 /// Nombre de nota que un agente puede crear o modificar: plano (sin rutas ni caracteres que `notes`
-/// quitaría, así la ruta es exactamente `<nombre>.txt`), visible, dentro del tope, no reservado en
-/// Windows y que no sea un procedimiento de CLI Lab.
+/// quitaría, así la ruta es exactamente `<nombre>.txt`), con caracteres seguros, dentro del tope, no
+/// reservado en Windows y que no sea un procedimiento de CLI Lab.
 fn agent_note_name(name: &str) -> Result<(), String> {
-    if !plain_note_name(name) || name.chars().any(crate::mcp::invisible_char) || name.chars().count() > MAX_NOTE_NAME {
-        return Err("Nombre de nota inválido: sin rutas, sin / \\ : * ? \" < > | ni caracteres de control o invisibles, y sin puntos ni espacios al inicio o al final".into());
+    if !plain_note_name(name) || !name.chars().all(safe_note_char) || name.chars().count() > MAX_NOTE_NAME {
+        return Err("Nombre de nota inválido: usa letras (con tilde, ñ o ç ya compuestas), números, espacios y - _ . , ( ) [ ] # + & ' @ !, sin puntos ni espacios al inicio o al final".into());
     }
     if crate::servers::reserved_device_name(name) {
         return Err(format!("«{name}» es un nombre reservado en Windows"));
     }
-    if name.to_lowercase().starts_with(&SCRIPT_PREFIX.to_lowercase()) {
+    if name_key(name).starts_with(&name_key(SCRIPT_PREFIX)) {
         return Err(format!("Los nombres «{SCRIPT_PREFIX}…» son procedimientos de CLI Lab: un agente no los crea ni los modifica"));
     }
     Ok(())
@@ -1737,11 +1886,6 @@ fn note_text(a: &Args, k: &str) -> Result<String, String> {
     crate::mcp::visible_command(raw).map_err(|e| if e.starts_with("Comando vacío") { format!("Falta `{k}`") } else { e.replacen("El comando", "El texto", 1) })
 }
 
-/// Existe una nota (protegida o no) con ese nombre, sin distinguir mayúsculas (macOS y Windows no lo hacen).
-fn note_exists(dir: &Path, name: &str) -> bool {
-    let low = name.to_lowercase();
-    crate::notes::list(dir).iter().any(|n| n.name.to_lowercase() == low)
-}
 
 /// Aprobación de una nota: siempre se pregunta (sin ventana de consultas ni política) y se audita.
 fn note_gate(ctx: &Ctx, host: &dyn Host, tool: &str, name: &str, text: &str, subject: &str) -> Result<(), String> {
@@ -1778,16 +1922,17 @@ fn create_note(ctx: &Ctx, host: &dyn Host, a: &Args) -> Result<Out, String> {
     let name = note_name_arg(a)?;
     let text = note_text(a, "content")?;
     let dir = host.notes_dir();
-    let exists = "Ya existe una nota con ese nombre (también cuentan las protegidas): elige otro o usa append_note";
-    if note_exists(&dir, name) {
+    let exists = "Ya existe una nota con ese nombre o con uno que se confunde con él (mayúsculas, tildes; también cuentan las protegidas): elige otro o usa append_note";
+    if note_taken(&physical_notes(&dir), name) {
         return Err(exists.into());
     }
     note_gate(ctx, host, NOTE_CREATE_TOOL, name, &text, "Nota nueva")?;
-    // Se revisa otra vez: el usuario pudo crearla mientras decidía. Nunca se sobrescribe.
-    if note_exists(&dir, name) {
+    // Se revisa otra vez (el usuario pudo crearla mientras decidía) y la creación misma no reemplaza:
+    // si el sistema de archivos la considera existente, falla.
+    if note_taken(&physical_notes(&dir), name) {
         return Err(exists.into());
     }
-    crate::notes::save(&dir, name, &format!("{text}\n"))?;
+    crate::notes::create(&dir, name, &format!("{text}\n")).map_err(|e| if e == crate::notes::EXISTS { exists.to_string() } else { e })?;
     let _ = host.query_ui("note_saved", json!({ "name": name }));
     host.activity(NOTE_CREATE_TOOL, name, "Nota nueva", true);
     Ok(json_out(json!({ "note": name, "created": true, "chars": text.chars().count() })))
@@ -1796,13 +1941,9 @@ fn create_note(ctx: &Ctx, host: &dyn Host, a: &Args) -> Result<Out, String> {
 fn append_note(ctx: &Ctx, host: &dyn Host, a: &Args) -> Result<Out, String> {
     let name = note_name_arg(a)?;
     let text = note_text(a, "text")?;
-    let nf = "No existe una nota sin protección con ese nombre (resources/list muestra las notas)";
     let current = || -> Result<String, String> {
-        let dir = host.notes_dir();
-        if !crate::notes::list(&dir).iter().any(|n| n.name == name && !n.protected) {
-            return Err(nf.into());
-        }
-        read_plain_note(host, name).map_err(|_| nf.to_string())
+        resolve_note(&physical_notes(&host.notes_dir()), name)?;
+        read_plain_note(host, name).map_err(|_| NOTE_NOT_FOUND.to_string())
     };
     let too_big = |now: &str| now.chars().count() + text.chars().count() + 2 > MAX_NOTE_TOTAL;
     if too_big(&current()?) {
@@ -1815,8 +1956,10 @@ fn append_note(ctx: &Ctx, host: &dyn Host, a: &Args) -> Result<Out, String> {
         return Err(format!("La nota quedaría sobre {MAX_NOTE_TOTAL} caracteres: crea una nota nueva"));
     }
     let sep = if now.is_empty() || now.ends_with('\n') { "" } else { "\n" };
-    crate::notes::save(&host.notes_dir(), name, &format!("{now}{sep}{text}\n"))?;
-    let _ = host.query_ui("note_saved", json!({ "name": name }));
+    let appended = format!("{sep}{text}\n");
+    crate::notes::save(&host.notes_dir(), name, &format!("{now}{appended}"))?;
+    // Con el trozo exacto, Notas (si tiene la nota abierta con cambios sin guardar) lo une sin pisarlo.
+    let _ = host.query_ui("note_saved", json!({ "name": name, "appended": appended }));
     host.activity(NOTE_APPEND_TOOL, name, "Agregar a la nota", true);
     Ok(json_out(json!({ "note": name, "appendedChars": text.chars().count(), "totalChars": now.chars().count() + sep.len() + text.chars().count() + 1 })))
 }
@@ -2118,6 +2261,8 @@ pub(crate) mod testhost {
         pub topo_off: bool,
         /// La interfaz (comprometida o con un error) devuelve una línea con un salto oculto.
         pub ui_bad_line: bool,
+        /// Respuesta de la interfaz a `tab_claim`: None toma la pestaña; Some("") no responde; otro texto es el error.
+        pub claim: Option<&'static str>,
     }
 
     /// Interfaz simulada de CLI Lab: líneas sin comentarios, plantillas {{x}} y variables secretas
@@ -2231,6 +2376,7 @@ pub(crate) mod testhost {
                 blocked: None,
                 topo_off: false,
                 ui_bad_line: false,
+                claim: None,
             }
         }
     }
@@ -2329,7 +2475,9 @@ pub(crate) mod testhost {
                 ),
                 "lab_prepare" => lab_prepare(&args, self.ui_bad_line),
                 "lab_error" => json!({ "error": if args["output"].as_str().unwrap_or("").contains("% Invalid") { Value::String("% Invalid input detected at '^' marker.".into()) } else { Value::Null } }),
-                "lab_done" | "note_saved" => json!(true),
+                "tab_claim" if self.claim == Some("") => return None,
+                "tab_claim" if self.claim.is_some() => json!({ "error": self.claim }),
+                "tab_claim" | "tab_release" | "note_saved" => json!(true),
                 _ => return None,
             })
         }
@@ -3231,7 +3379,7 @@ mod tests {
         assert_eq!(*h.answers.lock().unwrap(), [false, false, false, false, true], "solo el guardado confirma preguntas");
         let v = o.structured.unwrap();
         assert_eq!((v["completed"].as_bool(), v["results"].as_array().unwrap().len()), (Some(true), 5));
-        assert_eq!(queried(&h, "lab_done"), 1, "la pestaña queda libre al terminar");
+        assert_eq!((queried(&h, "tab_claim"), queried(&h, "tab_release")), (1, 1), "se toma la pestaña y queda libre al terminar");
         assert_eq!(h.audits.lock().unwrap().last().unwrap()["decision"], "aprobado");
         assert_clean(LAB_TOOL, &v.to_string());
         // Sin la política «Aprobar cada comando» igual se pregunta.
@@ -3257,7 +3405,7 @@ mod tests {
     fn run_procedure_rejects_injection_in_variables() {
         let h = FakeHost::new();
         let long = "9".repeat(MAX_VAR_VALUE + 1);
-        for bad in ["20\nreload", "20\rreload", "20\r\nreload", "20\treload", "20\u{1b}[2K", "20\u{202E}", "20\u{200B}", "20\u{7f}", "", "  ", long.as_str()] {
+        for bad in ["20\nreload", "20\rreload", "20\r\nreload", "20\treload", "20\u{1b}[2K", "20\u{202E}", "20\u{200B}", "20\u{7f}", "", "  ", long.as_str(), "20\u{061C}", "20\u{2060}", "20\u{2064}", "2\u{00AD}0", "20\u{180E}", "20\u{FE0F}", "20\u{E0041}", "20\u{E0100}", "20\u{2028}", "20\u{E000}"] {
             let e = call_err(&acts(), &h, LAB_TOOL, vlan_args(json!({ "variables": { "vlan": bad, "nombre": "voz" } })));
             assert!(e.contains("variables.vlan"), "{bad:?}: {e}");
         }
@@ -3271,7 +3419,7 @@ mod tests {
         bad.ui_bad_line = true;
         assert!(call_err(&acts(), &bad, LAB_TOOL, vlan_args(json!({}))).contains("no se envió nada"));
         assert!(bad.asked.lock().unwrap().is_empty() && bad.sent.lock().unwrap().is_empty());
-        assert_eq!(queried(&bad, "lab_done"), 1);
+        assert_eq!(queried(&bad, "tab_claim"), 0, "sin aprobación no se toma la pestaña");
     }
 
     #[test]
@@ -3294,7 +3442,7 @@ mod tests {
         *no.verdict.lock().unwrap() = Verdict { kind: VerdictKind::Rejected, risk: Some("change".into()) };
         assert_eq!(call_err(&acts(), &no, LAB_TOOL, vlan_args(json!({}))), "El usuario rechazó la ejecución");
         assert!(no.sent.lock().unwrap().is_empty());
-        assert_eq!(queried(&no, "lab_done"), 1);
+        assert_eq!(queried(&no, "tab_claim"), 0, "rechazado: la pestaña nunca se tomó");
         assert_eq!(no.audits.lock().unwrap().last().unwrap()["decision"], "rechazado");
     }
 
@@ -3321,7 +3469,7 @@ mod tests {
     fn note_names_and_texts_from_agents_are_validated() {
         let h = FakeHost::new();
         let long_name = "n".repeat(MAX_NOTE_NAME + 1);
-        for name in ["../fuera", "a/b", "a\\b", "C:x", "x*", "x?", "<x>", "a|b", ".oculta", "fin.", "CON", "nul", "Script nuevo", "script otro", "x\u{202E}y", "x\u{200B}", long_name.as_str()] {
+        for name in ["../fuera", "a/b", "a\\b", "C:x", "x*", "x?", "<x>", "a|b", ".oculta", "fin.", "CON", "nul", "Script nuevo", "script otro", "x\u{202E}y", "x\u{200B}", long_name.as_str(), "a\u{061C}b", "a\u{2060}b", "a\u{00AD}b", "a\u{180E}b", "a\u{FE0F}", "a\u{E0041}", "a\u{2029}b", "a\u{F8FF}"] {
             let e = call_err(&acts(), &h, NOTE_CREATE_TOOL, json!({ "name": name, "content": "texto" }));
             assert!(e.contains("inválido") || e.contains("reservado") || e.contains("procedimientos") || e.contains("supera"), "{name:?}: {e}");
             assert!(call_err(&acts(), &h, NOTE_APPEND_TOOL, json!({ "name": name, "text": "texto" })).len() > 5, "{name:?}");
@@ -3341,6 +3489,9 @@ mod tests {
         call_ok(&acts(), &h, NOTE_APPEND_TOOL, json!({ "name": "red", "text": "Gi1/0/2 va al borde" }));
         assert_eq!(std::fs::read_to_string(h.notes_dir().join("red.txt")).unwrap(), "Comunidad: snmp-server community ComunidadSecreta RO\nGi1/0/1 va al core\nGi1/0/2 va al borde\n");
         assert_eq!(h.asked.lock().unwrap()[0], (NOTE_APPEND_TOOL.to_string(), "Gi1/0/2 va al borde".to_string()));
+        // Notas recibe el trozo exacto agregado para unirlo con cambios sin guardar.
+        let saved = h.queries.lock().unwrap().iter().find(|(k, _)| k == "note_saved").unwrap().1.clone();
+        assert_eq!((saved["name"].as_str(), saved["appended"].as_str()), (Some("red"), Some("Gi1/0/2 va al borde\n")));
         for name in ["protegida", "vieja", "no-existe"] {
             assert!(call_err(&acts(), &h, NOTE_APPEND_TOOL, json!({ "name": name, "text": "x" })).contains("No existe"), "{name}");
         }
@@ -3377,5 +3528,222 @@ mod tests {
             assert_clean(name, &o.text);
         }
         assert_clean("auditoría", &Value::Array(h.audits.lock().unwrap().clone()).to_string());
+    }
+
+    // ---------- A1: nombres de nota que el sistema de archivos pliega ----------
+
+    /// El sistema de archivos de la prueba no distingue mayúsculas (APFS por defecto, NTFS).
+    fn folds_case(dir: &Path) -> bool {
+        std::fs::write(dir.join("SondaMayus.probe"), "x").unwrap();
+        let r = dir.join("sondamayus.probe").exists();
+        let _ = std::fs::remove_file(dir.join("SondaMayus.probe"));
+        r
+    }
+
+    /// `create_note` con un nombre que el sistema de archivos considera el mismo que una nota o un
+    /// procedimiento existente (`ſ`, NFD, mayúsculas, sin tilde) no pregunta ni sobrescribe.
+    #[test]
+    fn create_note_never_overwrites_folded_names() {
+        let h = FakeHost::new();
+        let notes = h.notes_dir();
+        std::fs::write(notes.join("Script backup.txt"), "show running-config\n").unwrap();
+        std::fs::write(notes.join("Configuración.txt"), "original\n").unwrap();
+        for name in ["ſcript backup", "Configuracio\u{301}n", "CONFIGURACIÓN", "configuracion", "Script Backup", "script backup", "RED", "Protegida", "VIEJA"] {
+            let e = call_err(&acts(), &h, NOTE_CREATE_TOOL, json!({ "name": name, "content": "reload" }));
+            assert!(e.contains("inválido") || e.contains("Ya existe") || e.contains("procedimientos"), "{name:?}: {e}");
+        }
+        assert!(h.asked.lock().unwrap().is_empty());
+        assert_eq!(std::fs::read_to_string(notes.join("Script backup.txt")).unwrap(), "show running-config\n");
+        assert_eq!(std::fs::read_to_string(notes.join("Configuración.txt")).unwrap(), "original\n");
+        // append_note tampoco llega a otra nota por plegado: debe ser el nombre exacto.
+        for name in ["CONFIGURACIÓN", "configuracion", "Configuracio\u{301}n", "RED"] {
+            assert!(call_err(&acts(), &h, NOTE_APPEND_TOOL, json!({ "name": name, "text": "x" })).len() > 5, "{name:?}");
+        }
+        assert_eq!(std::fs::read_to_string(notes.join("Configuración.txt")).unwrap(), "original\n");
+        call_ok(&acts(), &h, NOTE_APPEND_TOOL, json!({ "name": "Configuración", "text": "agregado" }));
+        assert_eq!(std::fs::read_to_string(notes.join("Configuración.txt")).unwrap(), "original\nagregado\n");
+    }
+
+    /// La creación misma no reemplaza (sistema de archivos real): ni un nombre plegado por el sistema,
+    /// ni una carrera, ni una nota protegida. En uno sensible a mayúsculas las dos quedan aparte.
+    #[test]
+    fn notes_create_never_replaces_on_the_real_filesystem() {
+        let h = FakeHost::new();
+        let dir = h.notes_dir();
+        std::fs::write(dir.join("Ventana.txt"), "A").unwrap();
+        assert_eq!(crate::notes::create(&dir, "Ventana", "B").unwrap_err(), crate::notes::EXISTS);
+        let folded = crate::notes::create(&dir, "VENTANA", "C");
+        if folds_case(&dir) {
+            assert_eq!(folded.unwrap_err(), crate::notes::EXISTS);
+        } else {
+            folded.unwrap();
+            assert_eq!(std::fs::read_to_string(dir.join("VENTANA.txt")).unwrap(), "C");
+        }
+        assert_eq!(std::fs::read_to_string(dir.join("Ventana.txt")).unwrap(), "A");
+        // Forma NFD de una nota NFC: APFS la trata como la misma; otros sistemas, como otra.
+        std::fs::write(dir.join("Configuración.txt"), "NFC").unwrap();
+        let _ = crate::notes::create(&dir, "Configuracio\u{301}n", "NFD");
+        assert_eq!(std::fs::read_to_string(dir.join("Configuración.txt")).unwrap(), "NFC");
+        assert_eq!(crate::notes::create(&dir, "protegida", "x").unwrap_err(), crate::notes::EXISTS);
+        // Carrera: de 8 creaciones simultáneas del mismo nombre gana una y nadie la reemplaza.
+        let oks: Vec<bool> = (0..8)
+            .map(|i| {
+                let d = dir.clone();
+                std::thread::spawn(move || crate::notes::create(&d, "carrera", &format!("hilo {i}")).is_ok())
+            })
+            .collect::<Vec<_>>()
+            .into_iter()
+            .map(|t| t.join().unwrap())
+            .collect();
+        assert_eq!(oks.iter().filter(|x| **x).count(), 1);
+        let winner = oks.iter().position(|x| *x).unwrap();
+        assert_eq!(std::fs::read_to_string(dir.join("carrera.txt")).unwrap(), format!("hilo {winner}"));
+        assert!(std::fs::read_dir(&dir).unwrap().flatten().all(|e| !e.file_name().to_string_lossy().ends_with(".tmp")), "sin temporales");
+    }
+
+    /// Carpeta cifrada: la nota existente es `<nombre>.txt.nte`; crear con ese nombre (o uno plegado)
+    /// no la reemplaza y una nueva queda cifrada.
+    #[test]
+    fn create_note_in_an_encrypted_folder_never_replaces() {
+        let h = FakeHost::new();
+        let mut key = None;
+        let layout = crate::datacrypt::Layout::new(&h.dir, &[]);
+        crate::datacrypt::enable(&layout, "maestra-de-prueba", crate::seal::Kdf { m: 64, t: 1, p: 1 }, &crate::datacrypt::no_hook, &mut |_| {}, &mut key).unwrap();
+        let sh = crate::datacrypt::Shared::new();
+        crate::datacrypt::register(&h.dir, &sh);
+        sh.set_key(key);
+        let dir = h.notes_dir();
+        let before = std::fs::read(dir.join("red.txt.nte")).unwrap();
+        assert_eq!(crate::notes::create(&dir, "red", "reemplazo").unwrap_err(), crate::notes::EXISTS);
+        for name in ["red", "RED", "Red"] {
+            assert!(call_err(&acts(), &h, NOTE_CREATE_TOOL, json!({ "name": name, "content": "x" })).contains("Ya existe"), "{name}");
+        }
+        assert_eq!(std::fs::read(dir.join("red.txt.nte")).unwrap(), before);
+        call_ok(&acts(), &h, NOTE_CREATE_TOOL, json!({ "name": "nueva", "content": "texto" }));
+        assert!(dir.join("nueva.txt.nte").exists() && !dir.join("nueva.txt").exists());
+        assert_eq!(crate::notes::read(&dir, "nueva").unwrap(), "texto\n");
+        crate::datacrypt::unregister(&sh);
+    }
+
+    /// Lo que pasaría en un sistema sensible a mayúsculas o a la normalización (dos archivos que se ven
+    /// iguales): se rechaza por ambiguo en vez de elegir uno.
+    #[test]
+    fn folded_names_are_ambiguous_on_case_sensitive_filesystems() {
+        let l = |v: &[(&str, bool)]| v.iter().map(|(n, p)| (n.to_string(), *p)).collect::<Vec<_>>();
+        assert_eq!(resolve_note(&l(&[("red", false)]), "red"), Ok(()));
+        assert_eq!(resolve_note(&l(&[("Red", false)]), "red"), Err(NOTE_NOT_FOUND), "nombre exacto");
+        assert_eq!(resolve_note(&l(&[("Red", false), ("red", false)]), "red"), Err(NOTE_AMBIGUOUS));
+        assert_eq!(resolve_note(&l(&[("Configuración", false), ("Configuracio\u{301}n", false)]), "Configuración"), Err(NOTE_AMBIGUOUS));
+        assert_eq!(resolve_note(&l(&[("red", false), ("RED", true)]), "red"), Err(NOTE_NOT_FOUND), "una protegida con la misma clave");
+        assert_eq!(resolve_note(&l(&[("red", true)]), "red"), Err(NOTE_NOT_FOUND));
+        assert!(note_taken(&l(&[("Script backup", false)]), "ſcript backup"));
+        assert!(note_taken(&l(&[("Configuracio\u{301}n", true)]), "configuración"));
+        assert!(note_taken(&l(&[("re\u{2060}d", false)]), "red"));
+        assert!(!note_taken(&l(&[("red", false)]), "verde"));
+        let procs = l(&[("Script vlan", false), ("Script VLAN", false), ("Script estado", false)]);
+        assert!(procedure_problem(&procs, "Script vlan").is_some() && procedure_problem(&procs, "Script estado").is_none());
+        assert!(procedure_problem(&l(&[("Script es\u{2060}tado", false)]), "Script es\u{2060}tado").is_some());
+    }
+
+    /// Un procedimiento con caracteres invisibles en el nombre no se ejecuta desde un agente.
+    #[test]
+    fn procedures_with_hidden_names_are_not_runnable() {
+        let h = FakeHost::new();
+        std::fs::write(h.notes_dir().join("Script es\u{2060}tado2.txt"), "show clock\n").unwrap();
+        let v = call_ok(&cfg(), &h, LAB_LIST_TOOL, json!({})).structured.unwrap();
+        let p = v["procedures"].as_array().unwrap().iter().find(|p| p["name"].as_str().unwrap().contains("tado2")).unwrap().clone();
+        assert_eq!(p["runnable"], false);
+        assert!(call_err(&acts(), &h, LAB_TOOL, json!({ "connection_id": "t1#1", "name": "es\u{2060}tado2" })).len() > 5);
+        assert!(h.asked.lock().unwrap().is_empty() && h.sent.lock().unwrap().is_empty());
+    }
+
+    /// M1: lo que devuelve run_procedure (comandos, saltados y errores) va enmascarado, como en
+    /// list_procedures.
+    #[test]
+    fn run_procedure_masks_what_it_returns() {
+        let mut h = FakeHost::new();
+        std::fs::write(h.notes_dir().join("Script snmp.txt"), "show clock\nsnmp-server community Comun1dadX RO\nusername admin secret 0 Clave9X\n").unwrap();
+        let leak = |t: &str| assert!(!t.contains("Comun1dadX") && !t.contains("Clave9X"), "{t}");
+        let o = call_ok(&acts(), &h, LAB_TOOL, json!({ "connection_id": "t1#1", "name": "snmp" }));
+        leak(&o.text);
+        assert!(o.text.contains("snmp-server community"), "{}", o.text);
+        h.fail_on = Some("show clock".into());
+        let o = call_ok(&acts(), &h, LAB_TOOL, json!({ "connection_id": "t1#1", "name": "snmp" }));
+        let v = o.structured.unwrap();
+        assert_eq!(v["skipped"].as_array().unwrap().len(), 2);
+        leak(&v.to_string());
+        let l = call_ok(&cfg(), &h, LAB_LIST_TOOL, json!({})).text;
+        leak(&l);
+    }
+
+    /// B4: los rechazos antes del diálogo también se auditan (una sola línea por solicitud).
+    #[test]
+    fn pre_dialog_rejections_are_audited() {
+        let check = |h: &FakeHost, args: Value, tool: &str, needle: &str| {
+            let n = h.audits.lock().unwrap().len();
+            call_err(&acts(), h, tool, args);
+            let a = h.audits.lock().unwrap();
+            assert_eq!(a.len(), n + 1, "{tool} {needle}: una línea");
+            let last = a.last().unwrap();
+            assert_eq!(last["decision"], "invalido", "{last}");
+            assert!(last["command"].as_str().unwrap().contains(needle), "{last}");
+        };
+        let h = FakeHost::new();
+        check(&h, json!({ "connection_id": "t1#1", "name": "no-existe" }), LAB_TOOL, "no-existe");
+        check(&h, json!({ "connection_id": "t1#1", "name": "clave", "variables": { "password": "x1" } }), LAB_TOOL, "secretas");
+        check(&h, vlan_args(json!({ "variables": { "vlan": "20", "nombre": "voz", "otra": "x" } })), LAB_TOOL, "desconocida");
+        check(&h, vlan_args(json!({ "variables": { "vlan": "20\nreload", "nombre": "voz" } })), LAB_TOOL, "variables.vlan");
+        check(&h, json!({ "name": "../fuera", "content": "x" }), NOTE_CREATE_TOOL, "inválido");
+        check(&h, json!({ "name": "no-existe", "text": "x" }), NOTE_APPEND_TOOL, "No existe");
+        let mut bad = FakeHost::new();
+        bad.ui_bad_line = true;
+        check(&bad, json!({ "connection_id": "t1#1" }), DISCOVER_TOOL, "no se envió nada");
+        let mut off = FakeHost::new();
+        off.topo_off = true;
+        check(&off, json!({ "connection_id": "t1#1" }), DISCOVER_TOOL, "desactivado");
+        // Lo que ya registra su propia decisión no se duplica.
+        let ro = FakeHost::new();
+        call_err(&acts(), &ro, LAB_TOOL, json!({ "connection_id": "t2#1", "name": "estado" }));
+        let a = ro.audits.lock().unwrap();
+        assert_eq!((a.len(), a[0]["decision"].as_str()), (1, Some("solo_lectura")));
+        drop(a);
+        let no = FakeHost::new();
+        *no.verdict.lock().unwrap() = Verdict { kind: VerdictKind::Rejected, risk: Some("change".into()) };
+        call_err(&acts(), &no, LAB_TOOL, vlan_args(json!({})));
+        assert_eq!(no.audits.lock().unwrap().iter().filter(|e| e["tool"] == LAB_TOOL).count(), 1);
+    }
+
+    /// B1: la pestaña se toma con un token propio recién después de aprobar y se libera con ese token
+    /// por cualquier camino (también si la interfaz rechaza la toma o no responde); sin toma no se envía nada.
+    #[test]
+    fn actions_claim_the_tab_after_approval_and_release_it_by_token() {
+        let tokens = |h: &FakeHost, kind: &str| -> Vec<String> {
+            h.queries.lock().unwrap().iter().filter(|(k, _)| k == kind).map(|(_, a)| a["token"].as_str().unwrap().to_string()).collect()
+        };
+        for (tool, args, purpose) in [(LAB_TOOL, vlan_args(json!({})), "lab"), (DISCOVER_TOOL, json!({ "connection_id": "t1#1" }), "topology")] {
+            let h = FakeHost::new();
+            call_ok(&acts(), &h, tool, args.clone());
+            let (c, r) = (tokens(&h, "tab_claim"), tokens(&h, "tab_release"));
+            assert_eq!(c.len(), 1, "{tool}");
+            assert_eq!(c, r, "{tool}: se libera el mismo token");
+            assert_eq!(c[0].len(), 32);
+            let q = h.queries.lock().unwrap();
+            let claim = &q.iter().find(|(k, _)| k == "tab_claim").unwrap().1;
+            assert_eq!((claim["connection_id"].as_str(), claim["purpose"].as_str()), (Some("t1#1"), Some(purpose)));
+            drop(q);
+            // Dos solicitudes, dos tokens distintos.
+            call_ok(&acts(), &h, tool, args.clone());
+            let c2 = tokens(&h, "tab_claim");
+            assert_ne!(c2[0], c2[1], "{tool}");
+            for claim in [Some("El CLI Lab está ejecutando en esa pestaña"), Some("")] {
+                let mut h = FakeHost::new();
+                h.claim = claim;
+                let e = call_err(&acts(), &h, tool, args.clone());
+                assert!(e.contains("no se envió nada") || e.contains("CLI Lab"), "{tool}: {e}");
+                assert!(h.sent.lock().unwrap().is_empty(), "{tool}: sin toma no se envía nada");
+                assert_eq!(tokens(&h, "tab_claim"), tokens(&h, "tab_release"), "{tool}: se libera aunque la toma falle o venza");
+                assert_eq!(h.audits.lock().unwrap().last().unwrap()["decision"], "error");
+            }
+        }
     }
 }

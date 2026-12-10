@@ -68,7 +68,7 @@ import { useTabPlatform } from "./lib/useTabPlatform";
 import { BroadcastBar, BroadcastDialog } from "./components/BroadcastDialog";
 import { BroadcastBanner } from "./components/BroadcastTarget";
 import { Resolved, getBroadcastRun, isBroadcastRunning, publishWorkspace, stopBroadcast, resolveTargets, runBroadcast, targetLabel, useBroadcastTarget, useWorkspace } from "./lib/broadcast";
-import { closeLab, isLabRunning, labOwns, openLab, useLabOpen } from "./lib/cliLab";
+import { agentOwns, closeLab, isLabRunning, labOwns, openLab, useLabOpen } from "./lib/cliLab";
 import { persist, stored } from "./lib/prefs";
 import { SplitPanes } from "./components/SplitPanes";
 import { SplitLayout, SplitState, fillPanes, paneRect } from "./lib/split";
@@ -680,6 +680,7 @@ function Workspace({
   const startBroadcast = (deviceDelayMs: number) => {
     if (!broadcast) return;
     if (isLabRunning()) return toast("El CLI Lab está ejecutando un script: espera a que termine o usa Detener", "error");
+    if (broadcast.resolved.targets.some((t) => agentOwns(t.id))) return toast("Un agente de IA está usando una de esas pestañas: espera a que termine", "error");
     setBcDelay(deviceDelayMs);
     const { text, resolved } = broadcast;
     setBroadcast(null);
@@ -723,6 +724,7 @@ function Workspace({
       return ctrl && ctrl.isConnected() && !tabs.find((x) => x.id === t.id)?.readOnly ? [{ conn: ctrl.connId(), platform: t.session.platform ?? null }] : [];
     });
     if (!targets.length) return toast("Conecta una sesión (que no esté en solo lectura) antes de ejecutar el script", "error");
+    if (l.targets.some((t) => agentOwns(t.id))) return toast("Un agente de IA está usando una de esas pestañas: espera a que termine", "error");
     try {
       const run = await apiRunScript(script, targets, {
         allowChanges: l.allowChanges,

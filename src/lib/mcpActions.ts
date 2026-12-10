@@ -14,11 +14,12 @@ import { diffTopology, isIpv4, isIpv6, sourceOn, type OuiLookup, type TopoLink, 
 import { NO_SCOPE, TOPO_UI_KEY, parseScope, type TopoScope } from "./topoInsights";
 import { discoveryIdentity, topoTabGuard } from "./hopTab";
 import { vendorFor } from "./vendorFor";
-import { agentLabTab, cliError, clearAgentLab, isLabRunning, isSaveLine, markAgentLab, scriptLines } from "./cliLab";
+import { claimTab, cliError, isSaveLine, labOwns, releaseClaim, scriptLines } from "./cliLab";
 import { isBroadcastRunning } from "./broadcast";
 import { computeRisk, type Risk } from "./packs";
 import { fillTemplate, templateVars } from "./templateFill";
 import { isSecretVar } from "./templateSecrets";
+import { hasHidden } from "./hiddenChars";
 import type { Settings } from "./settings";
 import type { Tab } from "../types";
 
@@ -33,7 +34,8 @@ export interface ActionsCtx {
   /** Datos OUI (por defecto se cargan bajo demanda, como en Topología). */
   oui?: () => Promise<OuiLookup>;
   /** Avisa a Notas que una nota cambió. */
-  noteSaved?: (name: string) => void;
+  /** `appended`: el trozo exacto que agregó append_note (Notas lo une con cambios sin guardar). */
+  noteSaved?: (name: string, appended?: string) => void;
 }
 
 const str = (v: unknown, max = 4096) => (typeof v === "string" ? v.slice(0, max) : "");
@@ -49,15 +51,17 @@ function storedScope(): TopoScope {
   }
 }
 
-/** Conexión del procedimiento de agente en curso: solo su `lab_done` libera la marca de CLI Lab. */
-let agentConn: string | null = null;
-
-/** Pestaña donde un agente puede descubrir: conectada, de red, no en solo lectura ni ocupada por Topología. */
+/**
+ * Pestaña donde un agente puede descubrir: conectada, de red, no en solo lectura, sin un CLI Lab u otra
+ * acción de agente en curso y sin pasar por un salto de Topología (registro del módulo, aunque
+ * Herramientas esté cerrada; con Topología abierta, también su chequeo de salto en curso y prompt).
+ */
 function discoveryTab(ctx: ActionsCtx, connId: string): { tab: Tab } | { error: string } {
   const t = ctx.tabOf(connId);
   if (!t || !t.connected) return { error: "La pestaña de esa conexión ya no está conectada" };
   if (t.tab.readOnly) return { error: "La pestaña está en solo lectura" };
   if (t.tab.session.type === "local") return { error: "La topología se descubre en equipos de red: la terminal local no aplica" };
+  if (labOwns(t.tab.id)) return { error: "El CLI Lab u otra acción de un agente está usando esa pestaña: espera a que termine" };
   const why = topoTabGuard(t.tab.id);
   return why ? { error: why } : { tab: t.tab };
 }
@@ -153,16 +157,14 @@ export function labParse(text: string) {
 /**
  * Prepara un procedimiento para un agente: variables completas, conocidas y no secretas; texto ya
  * sustituido como lo hace CLI Lab (`scriptLines(fillTemplate(...))`), con el riesgo de cada línea y si es
- * un comando de guardado (sus preguntas se confirman, como en CLI Lab). Marca la pestaña como ocupada
- * por CLI Lab hasta que el backend avise que terminó (`lab_done`).
+ * un comando de guardado (sus preguntas se confirman, como en CLI Lab). No toma la pestaña: eso pasa
+ * después de la aprobación (`tab_claim`).
  */
 export function labPrepare(ctx: ActionsCtx, args: Record<string, unknown>) {
   const t = ctx.tabOf(str(args.connection_id, 128));
   if (!t || !t.connected) return { error: "La pestaña de esa conexión ya no está conectada" };
   if (t.tab.readOnly) return { error: "La pestaña está en solo lectura" };
-  if (agentLabTab()) return { error: "Ya hay un procedimiento de agente en curso: espera a que termine" };
-  if (isLabRunning()) return { error: "CLI Lab está ejecutando un script: espera a que termine" };
-  if (isBroadcastRunning()) return { error: "Hay un envío a varias sesiones en curso: espera a que termine" };
+  if (labOwns(t.tab.id)) return { error: "El CLI Lab u otra acción de un agente está usando esa pestaña: espera a que termine" };
   const text = str(args.text, 64 * 1024);
   const vars = templateVars(text);
   const secret = vars.filter(isSecretVar);
@@ -172,16 +174,32 @@ export function labPrepare(ctx: ActionsCtx, args: Record<string, unknown>) {
   for (const [k, v] of Object.entries(raw)) {
     if (!vars.includes(k)) return { error: `Variable desconocida en el procedimiento: ${k.slice(0, 64)}` };
     // Una línea por valor: el backend ya lo validó; aquí se repite por si acaso (un salto agregaría una línea).
-    if (typeof v !== "string" || /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/.test(v)) return { error: `Valor inválido para ${k.slice(0, 64)}: una sola línea, sin caracteres de control` };
+    if (typeof v !== "string" || hasHidden(v)) return { error: `Valor inválido para ${k.slice(0, 64)}: una sola línea, sin caracteres de control` };
     values[k] = str(v, 256);
   }
   const missing = vars.filter((v) => !values[v]?.trim());
   if (missing.length) return { error: `Falta el valor de: ${missing.join(", ")}` };
   const lines = scriptLines(fillTemplate(text, values));
   if (!lines.length) return { error: "El procedimiento no tiene comandos (las líneas con !, # o // son comentarios)" };
-  markAgentLab(t.tab.id);
-  agentConn = str(args.connection_id, 128);
   return { lines: lines.map((line) => ({ line, risk: computeRisk(line), save: isSaveLine(line) })) };
+}
+
+/**
+ * Toma la pestaña de una conexión para una acción ya aprobada (`purpose`: "lab" o "topology") con el
+ * token de esa solicitud. Se revisa de nuevo lo que pudo cambiar mientras el usuario decidía.
+ */
+export function tabClaim(ctx: ActionsCtx, args: Record<string, unknown>) {
+  const token = str(args.token, 64);
+  const t = ctx.tabOf(str(args.connection_id, 128));
+  if (!t || !t.connected) return { error: "La pestaña de esa conexión ya no está conectada" };
+  if (t.tab.readOnly) return { error: "La pestaña está en solo lectura" };
+  if (isBroadcastRunning()) return { error: "Hay un envío a varias sesiones en curso: espera a que termine" };
+  if (args.purpose === "topology") {
+    const d = discoveryTab(ctx, str(args.connection_id, 128));
+    if ("error" in d) return d;
+  }
+  const why = claimTab(token, t.tab.id);
+  return why ? { error: why } : true;
 }
 
 /** Respuesta a una consulta de acciones; undefined si el tipo no es de esta capa. */
@@ -199,15 +217,13 @@ export async function answerAction(kind: string, args: Record<string, unknown>, 
       return labPrepare(ctx, args);
     case "lab_error":
       return { error: cliError(str(args.output, 4 * 1024 * 1024), str(args.cmd, 4096)) };
-    case "lab_done":
-      // Solo la conexión que marcó libera (un rechazo de otro agente no la suelta antes de tiempo).
-      if (agentConn !== null && agentConn === str(args.connection_id, 128)) {
-        clearAgentLab();
-        agentConn = null;
-      }
+    case "tab_claim":
+      return tabClaim(ctx, args);
+    case "tab_release":
+      releaseClaim(str(args.token, 64));
       return true;
     case "note_saved":
-      ctx.noteSaved?.(str(args.name, 128));
+      ctx.noteSaved?.(str(args.name, 128), typeof args.appended === "string" ? args.appended : undefined);
       return true;
     default:
       return undefined;

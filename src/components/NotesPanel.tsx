@@ -13,6 +13,7 @@ import { fontStack } from "../lib/theme";
 import { isMac, modLabel } from "../lib/platform";
 import { PanelResize, panelClass } from "./PanelResize";
 import { plural } from "../lib/plural";
+import { keepLocalName, reconcileNote } from "../lib/noteSync";
 
 /** Atajos del editor de notas: Ctrl o ⌘ más Enter (sin la tecla extra que usan los atajos globales de la app). */
 const sendKey = isMac ? "⌘" : "Ctrl+";
@@ -135,6 +136,10 @@ export const NotesPanel = memo(function NotesPanel(p: Props) {
   const [matchCase, setMatchCase] = useState(false);
   const saveTimer = useRef<number | undefined>(undefined);
   const pendingSave = useRef<{ name: string; content: string; secure: boolean } | null>(null);
+  /** Lo último que Notas leyó o guardó en el disco de la nota abierta (sin protección): detecta cambios externos. */
+  const base = useRef<{ name: string; text: string } | null>(null);
+  /** Guardado en vuelo: un cambio externo espera a que termine antes de leer el disco. */
+  const saving = useRef<Promise<void>>(Promise.resolve());
   // Nota protegida abierta: el texto descifrado vive solo en `content` y se borra al bloquear.
   const [unlocked, setUnlocked] = useState(false);
   const unlockedRef = useRef(false);
@@ -157,8 +162,20 @@ export const NotesPanel = memo(function NotesPanel(p: Props) {
   const flushSave = useCallback(async () => {
     window.clearTimeout(saveTimer.current);
     const job = pendingSave.current;
-    if (!job) return;
+    if (!job) return saving.current;
     pendingSave.current = null;
+    let done = () => {};
+    const prev = saving.current;
+    saving.current = new Promise<void>((r) => (done = r));
+    await prev;
+    try {
+      await writeJob(job);
+    } finally {
+      done();
+    }
+  }, []);
+
+  const writeJob = async (job: { name: string; content: string; secure: boolean }) => {
     if (job.secure) {
       const ok = await notesCall("note_save_secure", { name: job.name, content: job.content }).then(
         () => true,
@@ -171,10 +188,14 @@ export const NotesPanel = memo(function NotesPanel(p: Props) {
         setContent("");
       }
     } else {
-      await notesCall("save_note", { name: job.name, content: job.content }).catch((e) => flash(`No se pudo guardar: ${e}`));
+      const ok = await notesCall("save_note", { name: job.name, content: job.content }).then(
+        () => true,
+        (e) => (flash(`No se pudo guardar: ${e}`), false),
+      );
+      if (ok) base.current = { name: job.name, text: job.content };
     }
     setSaved(true);
-  }, []);
+  };
 
   /** Guarda lo pendiente, borra la llave del backend y el texto descifrado de la memoria. */
   const lockNote = useCallback(
@@ -213,6 +234,7 @@ export const NotesPanel = memo(function NotesPanel(p: Props) {
         flash(`No se pudo abrir ${name}: ${e}`);
         return;
       }
+      base.current = { name, text };
       setCurrent(name);
       setContent(text);
       setSaved(true);
@@ -227,6 +249,7 @@ export const NotesPanel = memo(function NotesPanel(p: Props) {
     let name = "Nota";
     for (let i = 2; list.some((n) => n.name === name); i++) name = `Nota ${i}`;
     await notesCall("save_note", { name, content: "" });
+    base.current = { name, text: "" };
     await refresh();
     setCurrent(name);
     setContent("");
@@ -246,18 +269,51 @@ export const NotesPanel = memo(function NotesPanel(p: Props) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // El CLI Lab guardó una nota: aparece en la lista y, si es la abierta y no hay cambios sin
-  // guardar aquí, se recarga (si no, el autoguardado de Notas pisaría lo guardado en el Lab).
+  // CLI Lab o un agente guardó una nota: aparece en la lista y, si es la abierta, se concilia con lo
+  // que hay aquí (noteSync.ts): sin cambios locales se recarga; con cambios, se suma lo agregado al final
+  // o, si la nota cambió de otra forma, lo local se guarda aparte. El autoguardado nunca pisa lo de afuera.
   useEffect(() => {
-    const onSaved = (e: Event) => {
-      const name = (e as CustomEvent<{ name: string }>).detail?.name;
+    const onSaved = async (e: Event) => {
+      const d = (e as CustomEvent<{ name: string; appended?: string }>).detail;
+      const name = d?.name;
       refresh();
-      if (name && name === current && !isProtected && !pendingSave.current)
-        notesCall<string>("read_note", { name }).then(setContent, () => {});
+      if (!name || name !== current || isProtected) return;
+      window.clearTimeout(saveTimer.current);
+      await saving.current;
+      let disk: string;
+      try {
+        disk = await notesCall<string>("read_note", { name });
+      } catch {
+        return;
+      }
+      // Se lee lo local recién ahora: el usuario pudo seguir escribiendo mientras se leía el disco.
+      const job = pendingSave.current?.name === name ? pendingSave.current : null;
+      const r = reconcileNote(base.current?.name === name ? base.current.text : disk, job?.content ?? null, disk, d.appended);
+      base.current = { name, text: disk };
+      // Nada externo que unir: lo local sigue pendiente y se guarda como siempre.
+      if (job && !r.save && r.keepLocal === undefined && r.content === job.content) {
+        saveTimer.current = window.setTimeout(flushSave, 600);
+        return;
+      }
+      pendingSave.current = null;
+      setContent(r.content);
+      if (r.save) {
+        pendingSave.current = { name, content: r.content, secure: false };
+        await flushSave();
+      } else setSaved(true);
+      if (r.keepLocal !== undefined) {
+        const list = await notesCall<NoteInfo[]>("list_notes").catch(() => [] as NoteInfo[]);
+        const copy = keepLocalName(name, (n) => list.some((x) => x.name.toLowerCase() === n.toLowerCase()));
+        await notesCall("save_note", { name: copy, content: r.keepLocal }).then(
+          () => flash(`${name} cambió fuera de Notas: tus cambios sin guardar quedaron en «${copy}»`),
+          (err) => flash(`${name} cambió fuera de Notas y no se pudieron guardar aparte tus cambios: ${err}`),
+        );
+        refresh();
+      } else if (r.save) flash(`Se agregó texto a ${name} desde fuera de Notas: se unió con tus cambios`);
     };
     window.addEventListener("nt-note-saved", onSaved);
     return () => window.removeEventListener("nt-note-saved", onSaved);
-  }, [current, isProtected, refresh]);
+  }, [current, isProtected, refresh, flushSave]);
 
   useEffect(() => {
     if (tool !== "search" || query.trim().length < 2) return setResults(null);
@@ -404,6 +460,7 @@ export const NotesPanel = memo(function NotesPanel(p: Props) {
     await flushSave();
     try {
       const name = await notesCall<string>("rename_note", { from, to });
+      if (base.current?.name === from) base.current = { name, text: base.current.text };
       await refresh();
       setCurrent(name);
     } catch (e) {
