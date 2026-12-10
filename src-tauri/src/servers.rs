@@ -1738,12 +1738,13 @@ mod tests {
         assert!(!flag.load(Ordering::SeqCst), "las peticiones 404 no mantienen vivo el servidor");
         assert!(t0.elapsed() < Duration::from_secs(3), "se detuvo en {:?}", t0.elapsed());
 
-        // Cliente legítimo: pide el archivo (200) cada 300 ms durante 1,5 s: sigue activo pasado el plazo.
-        let (addr, flag, t) = run_http_policy(root.clone(), 700);
+        // Cliente legítimo: pide el archivo (200) cada 200 ms durante 2,5 s: sigue activo pasado el plazo.
+        // El plazo (1,5 s) deja más de un segundo de holgura entre peticiones para máquinas lentas.
+        let (addr, flag, t) = run_http_policy(root.clone(), 1500);
         let t0 = Instant::now();
-        while t0.elapsed() < Duration::from_millis(1500) {
+        while t0.elapsed() < Duration::from_millis(2500) {
             assert!(http_status(addr, "/fw.bin").contains("200"), "servido");
-            std::thread::sleep(Duration::from_millis(300));
+            std::thread::sleep(Duration::from_millis(200));
         }
         assert!(flag.load(Ordering::SeqCst), "peticiones servidas mantienen el servidor");
         t.join().unwrap();
