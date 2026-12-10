@@ -85,6 +85,8 @@ export const SAVE_COMMAND: Record<string, string | null> = {
 
 /** Las preguntas de los comandos de guardado ("Continue? [Y/N]") se responden aunque la opción esté apagada. */
 const SAVE_LINE = /^(write( memory)?|wr( mem)?|copy (running-config|run) (startup-config|start)|save|commit( and-quit)?)$/i;
+/** La línea es un comando de guardado: sus preguntas se confirman (también para un agente, ver mcpActions.ts). */
+export const isSaveLine = (cmd: string) => SAVE_LINE.test(cmd.trim());
 
 /** Líneas a ejecutar: sin vacías ni comentarios ("!" de Cisco, "#" de FortiOS/Junos, "//"). */
 export function scriptLines(text: string): string[] {
@@ -120,10 +122,30 @@ let stopFlag = false;
 let stopWake: () => void = () => {};
 
 export const useLabRun = () => useSyncExternalStore(runStore.subscribe, runStore.get);
-export const isLabRunning = () => !!runStore.get()?.running;
-/** El CLI Lab está ejecutando (o tiene en cola) esta pestaña: otro envío se mezclaría con sus líneas. */
+
+/**
+ * Procedimiento de CLI Lab que ejecuta un agente de IA (herramienta MCP run_procedure) en una pestaña:
+ * mientras dura, la app lo trata como una ejecución de CLI Lab en esa pestaña (no inicia CLI Lab,
+ * difusión ni envíos de la paleta) para que sus líneas no se mezclen. Lo marca la interfaz al preparar
+ * el procedimiento y lo libera el backend al terminar por cualquier camino; vence solo por si acaso
+ * (aprobación de 2 min + 600 s de ejecución + margen).
+ */
+let agentLab: { tabId: string; until: number } | null = null;
+export const AGENT_LAB_MAX_MS = 15 * 60_000;
+export const markAgentLab = (tabId: string, now = Date.now()) => {
+  agentLab = { tabId, until: now + AGENT_LAB_MAX_MS };
+};
+export const clearAgentLab = (tabId?: string) => {
+  if (!tabId || agentLab?.tabId === tabId) agentLab = null;
+};
+/** Pestaña con un procedimiento de agente en curso (o undefined). */
+export const agentLabTab = (now = Date.now()) => (agentLab && agentLab.until > now ? agentLab.tabId : undefined);
+
+export const isLabRunning = () => !!runStore.get()?.running || !!agentLabTab();
+/** El CLI Lab (o un procedimiento de agente) está ejecutando esta pestaña: otro envío se mezclaría con sus líneas. */
 export const labOwns = (tabId: string) =>
-  !!runStore.get()?.running && !!runStore.get()?.items.some((i) => i.tabId === tabId && (i.status === "running" || i.status === "pending"));
+  agentLabTab() === tabId ||
+  (!!runStore.get()?.running && !!runStore.get()?.items.some((i) => i.tabId === tabId && (i.status === "running" || i.status === "pending")));
 export const stopLab = () => {
   stopFlag = true;
   stopWake();
@@ -139,6 +161,7 @@ export const clearLab = () => {
  * backend no la cancela, así que el equipo puede seguir con ella (se avisa en ese paso).
  */
 export async function runLab(targets: LabTarget[], lines: string[], opts: LabOptions): Promise<LabRun> {
+  if (agentLabTab()) throw new Error("Un agente de IA está ejecutando un procedimiento: espera a que termine");
   if (isLabRunning()) throw new Error("Ya hay un script en ejecución");
   stopFlag = false;
   const stopped = new Promise<"stop">((r) => (stopWake = () => r("stop")));

@@ -779,7 +779,7 @@ function Workspace({
   );
   const catalog = useMemo(() => buildCatalog(allPacks, settings.disabledPacks), [allPacks, settings.disabledPacks]);
   // Servidor MCP: configuración, aprobaciones con ventana de consultas y consultas del backend.
-  const mcp = useMcp({ settings, tabs, states, controllers, catalog, monitors, sessionsRef, openTab, toast, toastFail });
+  const mcp = useMcp({ settings, tabs, states, controllers, catalog, monitors, sessionsRef, openTab, toast, toastFail, update });
 
   const updateSessions = async (changed: Session[]) => {
     try {

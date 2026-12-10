@@ -521,6 +521,8 @@ if (new URLSearchParams(location.search).has("mcp")) {
     mcpVisibility: new URLSearchParams(location.search).get("mcp") === "all" ? "all" : "marked",
     mcpMarked: [sessions[0]?.id, "local"].filter(Boolean),
     mcpAudit: true,
+    // &mcp=acciones: con las acciones de agentes encendidas (topología, CLI Lab y notas).
+    mcpActions: new URLSearchParams(location.search).get("mcp") === "acciones",
   });
 }
 /** Lo que la interfaz respondió al "servidor MCP" simulado (decisiones y consultas), para QA. */
@@ -1946,6 +1948,16 @@ Object.assign(scenes, {
     emit("mcp-approval", { id: "a3", tool: "send_command", target: "core-sw01", detail: "show clock\nconfigure terminal\ninterface Gi1/0/4\n shutdown\nreload", connection: conn, client: "Claude Code", client_key: "k1" });
   },
   "s-ai-mcp": settingsAt("Agentes IA"),
+  // Con &mcp=acciones: aprobación de un procedimiento de CLI Lab (riesgo por línea y confirmación de corte),
+  // de un descubrimiento de vecinos y de una nota nueva (texto tal cual, sin riesgo).
+  "approval-actions": async () => {
+    await open("core-sw01");
+    await wait(1200);
+    const conn = [...connSessions.keys()].pop();
+    emit("mcp-approval", { id: "a4", tool: "run_procedure", target: "core-sw01", detail: "configure terminal\nvlan 20\n name voz\nend\nwrite memory", subject: "Procedimiento de CLI Lab «vlan»", connection: conn, client: "Claude Code", client_key: "k1" });
+    emit("mcp-approval", { id: "a5", tool: "discover_topology", target: "core-sw01", detail: "show cdp neighbors detail\nshow lldp neighbors detail\nshow interfaces status", subject: "Descubrir vecinos para Topología (comandos de cisco)", connection: conn, client: "Claude Code", client_key: "k1" });
+    emit("mcp-approval", { id: "a6", tool: "create_note", target: "Ventana sábado", detail: "Cambio de uplink en core-sw01\n\nValidar Gi1/0/3 hacia dist-sw01 (192.0.2.2)", subject: "Nota nueva", connection: null, client: "Claude Code", client_key: "k1" });
+  },
   macro: async () => { await open("core-sw01"); await click("Nuevo botón"); },
   "cmd-editor": async () => { await open("core-sw01"); await click("Comandos"); await click("Agregar un comando propio"); },
   // Nueva sesión con túneles, contraseña guardada y un error de validación visibles.

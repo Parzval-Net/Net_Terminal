@@ -26,6 +26,7 @@ import {
   routeTitle,
   routeTooltip,
   setRunningHops,
+  setTopoTabGuard,
   stepHop,
   tabAtDevice,
   tabDevice,
@@ -44,6 +45,7 @@ import type { HopRun, KeyAsk } from "./topoTypes";
 const HOP_BUSY = "Esa pestaña tiene un salto en curso: espera a que llegue o falle.";
 const DISCOVERING = "Esa pestaña está descubriendo vecinos: espera a que termine.";
 const NOT_AT_PROMPT = "La pestaña no está en su prompt (login, contraseña, paginador o un comando en curso): termina ahí primero.";
+const HOP_ROUTE_AGENT = "Esa pestaña está en un equipo alcanzado por un salto de Topología: descubre desde Herramientas › Topología, que conoce su ruta.";
 
 /**
  * Saltos entre equipos y "Abrir terminal": la ruta de cada pestaña, las credenciales guardadas de los
@@ -188,6 +190,15 @@ export function useTopoHops({
   /** Por qué no se puede enviar nada ahora a esa pestaña (salto en curso, descubriendo, sin prompt), según el estado de este render. */
   const tabWhy = (tabId?: string): string | undefined =>
     !tabId ? undefined : hopRunning.includes(tabId) ? HOP_BUSY : discoveringTabs.includes(tabId) ? DISCOVERING : notReady.includes(tabId) ? NOT_AT_PROMPT : undefined;
+
+  // Para los agentes de IA (discover_topology): una pestaña en un salto o que no se puede usar ahora se
+  // rechaza con el mismo motivo que el botón «Descubrir vecinos».
+  const tabBlockRef = useRef(tabBlock);
+  tabBlockRef.current = tabBlock;
+  useEffect(() => {
+    setTopoTabGuard((tabId) => (routesRef.current[tabId]?.steps.length ? HOP_ROUTE_AGENT : tabBlockRef.current(tabId)));
+    return () => setTopoTabGuard(null);
+  }, []);
 
   /** Preguntas de llave de los saltos, de a una: dos saltos que la piden a la vez ya no se pisan. */
   const [keyAsks, setKeyAsks] = useState<KeyAsk[]>([]);

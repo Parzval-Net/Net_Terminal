@@ -8,8 +8,9 @@ import { listen } from "@tauri-apps/api/event";
 import { mcpConfigure, mcpDecide, mcpQueryReply } from "./api";
 import { computeRisk, contactsNetwork, opensInteractive, textRisk, type CatalogVendor } from "./packs";
 import { answerQuery, setBridgeActive } from "./mcpBridge";
-import { activeWindows, autoApprove, autoApproveBatch, BATCH_TOOL, grantWindow, revokeOne, revokeWhere, type ConsultWindow } from "./mcpWindow";
+import { activeWindows, autoApprove, autoApproveBatch, BATCH_TOOL, DISCOVER_TOOL, grantWindow, LAB_TOOL, NOTE_TOOLS, revokeOne, revokeWhere, sendsCommands, type ConsultWindow } from "./mcpWindow";
 import type { Settings } from "./settings";
+import type { Topology } from "./topology";
 import type { MonitorStatus, MonitorTarget, Sample } from "./monitors";
 import type { Session, Tab, TabState } from "../types";
 import type { ApprovalRequest } from "../components/ApprovalDialog";
@@ -29,9 +30,14 @@ interface Params {
   openTab: (s: Session) => void;
   toast: (text: string, kind?: "info" | "error" | "ai") => void;
   toastFail: (action: string, e: unknown) => void;
+  /** Ajustes (para que un agente sume lo descubierto a la topología, como Topología). */
+  update: (p: Partial<Settings> | ((s: Settings) => Partial<Settings>)) => void;
 }
 
-export function useMcp({ settings, tabs, states, controllers, catalog, monitors, sessionsRef, openTab, toast, toastFail }: Params) {
+/** Consultas de acciones de agentes (topología, CLI Lab y notas): se responden en mcpActions.ts, que se carga bajo demanda. */
+const ACTION_KINDS = new Set(["topology_plan", "topology_merge", "topology_diff", "lab_parse", "lab_prepare", "lab_error", "lab_done", "note_saved"]);
+
+export function useMcp({ settings, tabs, states, controllers, catalog, monitors, sessionsRef, openTab, toast, toastFail, update }: Params) {
   const [status, setStatus] = useState("");
   const [approvals, setApprovals] = useState<ApprovalRequest[]>([]);
   const [windows, setWindows] = useState<ConsultWindow[]>([]);
@@ -50,13 +56,14 @@ export function useMcp({ settings, tabs, states, controllers, catalog, monitors,
       marked: settings.mcpMarked,
       scopes: settings.mcpScopes,
       audit: settings.mcpAudit,
+      actions: settings.mcpActions,
     })
       .then(setStatus)
       .catch((e) => {
         setStatus(String(e));
         if (settings.mcpEnabled) toastFail("iniciar el servidor MCP", e);
       });
-  }, [settings.mcpEnabled, settings.mcpPort, settings.mcpToken, settings.mcpApproval, settings.mcpReadOnly, settings.mcpVisibility, settings.mcpMarked, settings.mcpScopes, settings.mcpAudit, toastFail]);
+  }, [settings.mcpEnabled, settings.mcpPort, settings.mcpToken, settings.mcpApproval, settings.mcpReadOnly, settings.mcpVisibility, settings.mcpMarked, settings.mcpScopes, settings.mcpAudit, settings.mcpActions, toastFail]);
 
   // Servidor apagado o en solo lectura: ninguna ventana sigue vigente.
   useEffect(() => {
@@ -98,8 +105,8 @@ export function useMcp({ settings, tabs, states, controllers, catalog, monitors,
   }, [windows.length]);
 
   // Contexto vivo para las consultas del backend (sin re-suscribir los eventos en cada render).
-  const ctxRef = useRef({ catalog, monitors, targets: settings.monitors as MonitorTarget[], states, tabOfConn });
-  ctxRef.current = { catalog, monitors, targets: settings.monitors, states, tabOfConn };
+  const ctxRef = useRef({ catalog, monitors, targets: settings.monitors as MonitorTarget[], states, tabOfConn, settings, update });
+  ctxRef.current = { catalog, monitors, targets: settings.monitors, states, tabOfConn, settings, update };
 
   useEffect(() => {
     const subs = [
@@ -121,10 +128,33 @@ export function useMcp({ settings, tabs, states, controllers, catalog, monitors,
         const { tool, target, detail, ok } = e.payload;
         if (tool === "send_command" || tool === "run_command" || tool === BATCH_TOOL || tool === "open_session")
           toast(`IA · ${ok ? "" : "rechazado: "}${detail.split("\n")[0]}${target ? ` → ${target}` : ""}`, "ai");
+        else if (tool === LAB_TOOL || tool === DISCOVER_TOOL || NOTE_TOOLS.includes(tool))
+          toast(`IA · ${ok ? "" : "incompleto: "}${detail.split("\n")[0]}${target ? ` → ${target}` : ""}`, "ai");
       }),
       listen<{ id: string; kind: string; args: Record<string, unknown> }>("mcp-query", (e) => {
         const { id, kind, args } = e.payload;
         const c = ctxRef.current;
+        if (ACTION_KINDS.has(kind)) {
+          import("./mcpActions")
+            .then(({ answerAction }) =>
+              answerAction(kind, args ?? {}, {
+                settings: c.settings,
+                tabOf: (connId) => {
+                  const t = c.tabOfConn(connId);
+                  return t ? { tab: t, connected: c.states[t.id]?.status === "connected" } : undefined;
+                },
+                onTopo: (f: (t: Topology) => Topology) => c.update((s) => ({ topology: f(s.topology) })),
+                noteSaved: (name) => window.dispatchEvent(new CustomEvent("nt-note-saved", { detail: { name } })),
+              }),
+            )
+            .then((data) => {
+              if (data !== undefined) mcpQueryReply(id, data).catch(() => {});
+            })
+            .catch(() => {
+              /* sin respuesta: el backend vence el plazo e informa al agente */
+            });
+          return;
+        }
         try {
           const data = answerQuery(kind, args ?? {}, {
             catalog: c.catalog,
@@ -149,7 +179,8 @@ export function useMcp({ settings, tabs, states, controllers, catalog, monitors,
   /** Decisión del usuario en el diálogo; `minutes` abre la ventana de consultas para ese agente y conexión. */
   const decide = useCallback(
     (req: ApprovalRequest, approved: boolean, minutes?: number) => {
-      const risk = req.tool === "open_session" ? undefined : textRisk(req.detail);
+      // Riesgo solo de lo que se envía a un equipo: el texto de una nota no es un comando.
+      const risk = sendsCommands(req.tool) ? textRisk(req.detail) : undefined;
       mcpDecide(req.id, approved, false, risk).catch((e) => toastFail("registrar la decisión sobre la solicitud MCP", e));
       setApprovals((a) => a.filter((x) => x.id !== req.id));
       // Sin clave de agente (cliente sin Mcp-Session-Id) no hay ventana: la compartirían todos los anónimos.

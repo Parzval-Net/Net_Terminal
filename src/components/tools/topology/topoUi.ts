@@ -1,6 +1,6 @@
 import { TRAFFIC_INTERVALS, TrafficInterval } from "../useTopoTraffic";
 import { DismissedMap, Topology, parseDismissed } from "../../../lib/topology";
-import { NO_SCOPE, TopoScope } from "../../../lib/topoInsights";
+import { NO_SCOPE, TOPO_UI_KEY, TopoScope, parseScope } from "../../../lib/topoInsights";
 
 /** Secciones del panel lateral. */
 export type PanelSection = "fuentes" | "alcance" | "filtros" | "atencion" | "sindatos" | "trafico" | "sugerencias" | "detalle" | "ruta" | "manual" | "snapshots" | "leyenda";
@@ -41,7 +41,7 @@ export interface TopoUi {
   /** Equipos que el usuario marcó (o que ya se alcanzaron por un salto) como no accesibles directo desde este PC. */
   pivot: Record<string, true>;
 }
-export const UI_KEY = "topoUi";
+export const UI_KEY = TOPO_UI_KEY;
 export const UI_DEFAULT: TopoUi = {
   panel: true,
   sec: { fuentes: false, atencion: true, sindatos: false, trafico: false, sugerencias: false, detalle: true, ruta: true, manual: false, snapshots: false, leyenda: false },
@@ -88,11 +88,7 @@ export function loadUi(): TopoUi {
       color: ver < UI_VERSION || v.color !== false,
       detail: v.detail === true,
       l2: v.l2 !== false,
-      scope: {
-        skipEndpoints: v.scope?.skipEndpoints === true,
-        cidrs: typeof v.scope?.cidrs === "string" ? v.scope.cidrs.slice(0, 500) : "",
-        maxDepth: Number.isInteger(v.scope?.maxDepth) && v.scope!.maxDepth > 0 && v.scope!.maxDepth <= 20 ? v.scope!.maxDepth : 0,
-      },
+      scope: parseScope(v.scope),
       // Solo ids de equipo (texto corto): lo guardado en el navegador es editable.
       pivot: Object.fromEntries(
         Object.keys(v.pivot && typeof v.pivot === "object" ? v.pivot : {})

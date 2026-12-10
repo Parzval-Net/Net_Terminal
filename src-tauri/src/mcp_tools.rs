@@ -56,6 +56,53 @@ const SEARCH_TIMEOUT: Duration = Duration::from_secs(20);
 
 pub const ROOT: &str = "netterminal://";
 
+/// Acciones de agentes (Ajustes › Agentes IA › «Acciones de agentes», apagado por defecto).
+pub const DISCOVER_TOOL: &str = "discover_topology";
+pub const LAB_TOOL: &str = "run_procedure";
+pub const NOTE_CREATE_TOOL: &str = "create_note";
+pub const NOTE_APPEND_TOOL: &str = "append_note";
+/// Lecturas nuevas (sin interruptor propio).
+pub const TOPO_DIFF_TOOL: &str = "diff_topology";
+pub const LAB_LIST_TOOL: &str = "list_procedures";
+/// Comandos máximos de un descubrimiento y de un procedimiento (los mismos de src/lib/mcpWindow.ts).
+pub const MAX_DISCOVERY: usize = 20;
+pub const MAX_LAB_LINES: usize = 50;
+/// Plazo de cada comando del descubrimiento (el mismo del botón de Topología) y total.
+const DISCOVERY_CMD: Duration = Duration::from_secs(60);
+const DISCOVERY_BUDGET: Duration = Duration::from_secs(600);
+/// Plazo total de un procedimiento.
+const LAB_BUDGET: Duration = Duration::from_secs(600);
+/// Fusionar un descubrimiento en la interfaz (tablas MAC grandes, datos OUI): más que una consulta.
+const MERGE_TIMEOUT: Duration = Duration::from_secs(15);
+/// Tope de cada salida que se entrega a la interfaz para fusionar.
+const MAX_MERGE_OUTPUT: usize = 2 * 1024 * 1024;
+/// Prefijo de las notas que CLI Lab guarda como procedimientos (`SCRIPT_PREFIX` de CliLab.tsx).
+pub const SCRIPT_PREFIX: &str = "Script ";
+/// Procedimientos por página de list_procedures.
+const LAB_PAGE: usize = 20;
+const LAB_PAGE_MAX: usize = 50;
+/// Tope del texto de un procedimiento que se lee.
+const MAX_LAB_TEXT: usize = 64 * 1024;
+/// Variables de un procedimiento: cuántas y largo del valor.
+const MAX_VARS: usize = 32;
+const MAX_VAR_VALUE: usize = 256;
+/// Notas: largo del nombre, del texto por llamada y de la nota tras agregar.
+const MAX_NOTE_NAME: usize = 80;
+const MAX_NOTE_TEXT: usize = 64 * 1024;
+const MAX_NOTE_TOTAL: usize = 512 * 1024;
+
+/// Líneas que la ventana de consultas puede aprobar por herramienta: 1 en las de un comando, el tope
+/// del lote en las de varias y None en las que nunca (abrir sesiones, notas).
+pub fn window_lines(tool: &str) -> Option<usize> {
+    match tool {
+        "run_command" | "send_command" => Some(1),
+        BATCH_TOOL => Some(MAX_BATCH),
+        LAB_TOOL => Some(MAX_LAB_LINES),
+        DISCOVER_TOOL => Some(MAX_DISCOVERY),
+        _ => None,
+    }
+}
+
 // ---------- Host ----------
 
 /// Solicitud de aprobación que va a la interfaz.
@@ -64,6 +111,8 @@ pub struct ApprovalReq<'a> {
     pub connection: Option<&'a str>,
     pub target: &'a str,
     pub detail: &'a str,
+    /// Qué se aprueba además del destino (procedimiento, nota), para el diálogo.
+    pub subject: Option<&'a str>,
     pub client: &'a Client,
 }
 
@@ -85,11 +134,16 @@ pub trait Host {
     }
     /// Consulta a la interfaz (datos vivos, catálogo, diff, riesgo). None si no respondió a tiempo.
     fn query_ui(&self, kind: &str, args: Value) -> Option<Value>;
+    /// Como `query_ui`, con otro plazo (fusionar un descubrimiento puede tardar más de 2,5 s).
+    fn query_ui_for(&self, kind: &str, args: Value, _timeout: Duration) -> Option<Value> {
+        self.query_ui(kind, args)
+    }
     fn ask(&self, req: &ApprovalReq) -> Verdict;
     /// Escribe líneas y junta la salida hasta que el equipo calla o vence `wait`.
     fn send(&self, id: &str, data: &str, wait: Duration) -> Result<String, String>;
-    /// Ejecuta un comando y espera el prompt (filexfer::run_blocking).
-    fn run(&self, id: &str, command: &str, timeout: Duration) -> Result<RunOutcome, String>;
+    /// Ejecuta un comando y espera el prompt (filexfer::run_blocking). `answer`: confirma las
+    /// preguntas no destructivas del equipo (solo los comandos de guardado de CLI Lab).
+    fn run(&self, id: &str, command: &str, timeout: Duration, answer: bool) -> Result<RunOutcome, String>;
     fn open_session(&self, session_id: &str);
     fn activity(&self, tool: &str, target: &str, detail: &str, ok: bool);
     fn audit(&self, ev: &crate::mcp_audit::Event);
@@ -571,6 +625,34 @@ pub fn tools(cfg: &McpConfig) -> Vec<Value> {
             obj(json!({ "device": { "type": "string", "maxLength": 64 }, "from": { "type": "string", "maxLength": 40 }, "to": { "type": "string", "maxLength": 40 }, "context": { "type": "integer", "minimum": 0, "maximum": 10, "default": 3 }, "max_chars": { "type": "integer", "minimum": 1000, "maximum": 100000, "default": DIFF_DEFAULT } }), &["device"]),
             ro_annotations("Comparar respaldos", false)));
     }
+    list.push(tool(TOPO_DIFF_TOOL, "Cambios de la topología", "Compara la topología actual con un snapshot guardado en Topología (por defecto el más reciente): equipos y enlaces nuevos y retirados, con la misma comparación de la vista Snapshots. Lista paginada de cambios.".into(),
+        obj(page_props(json!({ "snapshot": { "type": "string", "maxLength": 128, "description": "Nombre del snapshot (por defecto el más reciente)" } })), &[]), ro_annotations("Cambios de la topología", false)));
+    if cfg.scopes.notes {
+        list.push(tool(LAB_LIST_TOOL, "Procedimientos de CLI Lab", format!("Lista los procedimientos guardados de CLI Lab (notas «{SCRIPT_PREFIX}…» sin protección): nombre, líneas que se ejecutarían (sin comentarios, secretos enmascarados), riesgo de cada línea calculado por NetTerminal y variables de plantilla. Las variables secretas (contraseñas, comunidades) no se pueden usar desde un agente."),
+            obj(json!({ "cursor": { "type": "string", "description": "Cursor de la página siguiente (nextCursor)" }, "limit": { "type": "integer", "minimum": 1, "maximum": LAB_PAGE_MAX, "default": LAB_PAGE } }), &[]), ro_annotations("Procedimientos de CLI Lab", false)));
+    }
+    if !cfg.read_only && cfg.actions {
+        let act = |title: &str, destructive: bool, open_world: bool| json!({ "title": title, "readOnlyHint": false, "destructiveHint": destructive, "idempotentHint": false, "openWorldHint": open_world });
+        list.push(tool(DISCOVER_TOOL, "Descubrir vecinos", format!("Descubre los vecinos CDP/LLDP (y, si están activas en Topología › Fuentes, ruteo y tabla MAC) de UNA conexión abierta con los mismos comandos de consulta y la misma fusión que el botón «Descubrir vecinos» de Topología, y los suma a la topología guardada. Requiere aprobación del usuario, que ve la lista exacta de comandos. No borra ni edita equipos, no salta a otros equipos ni usa contraseñas. Devuelve un resumen: equipos y enlaces nuevos y enlaces que dejaron de informarse.{UNTRUSTED}"),
+            obj(json!({ "connection_id": { "type": "string", "description": "Id de la conexión (list_connections)" } }), &["connection_id"]), act("Descubrir vecinos", false, true)));
+        if cfg.scopes.notes {
+            list.push(tool(LAB_TOOL, "Ejecutar procedimiento", format!("Ejecuta UN procedimiento guardado de CLI Lab (list_procedures) en una conexión abierta, línea a línea, y se detiene en el primer error con el criterio de CLI Lab. Las variables de plantilla se completan solo con los valores de `variables` (una línea, sin caracteres de control). Requiere aprobación del usuario del bloque completo, con el riesgo de cada línea y el texto ya sustituido; las pestañas en solo lectura lo rechazan.{UNTRUSTED}"),
+                obj(json!({
+                    "connection_id": { "type": "string", "description": "Id de la conexión (list_connections)" },
+                    "name": { "type": "string", "maxLength": MAX_NOTE_NAME, "description": "Nombre del procedimiento tal como lo entrega list_procedures" },
+                    "variables": { "type": "object", "additionalProperties": { "type": "string", "maxLength": MAX_VAR_VALUE }, "description": "Valor de cada variable {{nombre}} del procedimiento" },
+                    "timeout_seconds": { "type": "integer", "minimum": 5, "maximum": 120, "default": 30, "description": "Plazo de cada línea (el procedimiento completo tiene 600 s)" },
+                    "max_chars": { "type": "integer", "minimum": 500, "maximum": BATCH_MAX_CHARS, "default": BATCH_DEFAULT, "description": "Tope de la salida de cada línea" },
+                }), &["connection_id", "name"]),
+                act("Ejecutar procedimiento", true, true)));
+            list.push(tool(NOTE_CREATE_TOOL, "Crear nota", format!("Crea una nota nueva sin protección en Notas con el texto dado (hasta {MAX_NOTE_TEXT} caracteres). Requiere aprobación del usuario, que ve el nombre y el texto completo. No sobrescribe notas existentes ni crea procedimientos de CLI Lab (nombres «{SCRIPT_PREFIX}…»)."),
+                obj(json!({ "name": { "type": "string", "maxLength": MAX_NOTE_NAME, "description": "Nombre de la nota, sin rutas ni los caracteres / \\ : * ? \" < > |" }, "content": { "type": "string", "maxLength": MAX_NOTE_TEXT } }), &["name", "content"]),
+                act("Crear nota", false, false)));
+            list.push(tool(NOTE_APPEND_TOOL, "Agregar a una nota", format!("Agrega texto al final de una nota existente sin protección (hasta {MAX_NOTE_TEXT} caracteres por llamada). Requiere aprobación del usuario, que ve el texto. Las notas protegidas y los procedimientos de CLI Lab no se modifican."),
+                obj(json!({ "name": { "type": "string", "maxLength": MAX_NOTE_NAME }, "text": { "type": "string", "maxLength": MAX_NOTE_TEXT } }), &["name", "text"]),
+                act("Agregar a una nota", false, false)));
+        }
+    }
     if !cfg.read_only {
         let write = |title: &str| json!({ "title": title, "readOnlyHint": false, "destructiveHint": true, "idempotentHint": false, "openWorldHint": true });
         list.push(tool("run_command", "Ejecutar comando", format!("Ejecuta UN comando en una conexión abierta, espera el prompt del equipo y devuelve solo la salida de ese comando (pagina «--More--» y responde «no» a preguntas del equipo). Requiere aprobación del usuario en NetTerminal, que ve el riesgo calculado; las pestañas en solo lectura lo rechazan. Para varias consultas en la misma conexión usa run_commands.{UNTRUSTED}"),
@@ -614,6 +696,12 @@ pub fn call(ctx: &Ctx, host: &dyn Host, name: &str, args: Option<&Value>) -> Res
         "run_commands" => return Ok(run_commands(ctx, host, &a)),
         "send_command" => return Ok(send_command(ctx, host, &a)),
         "open_session" => return Ok(open_session(ctx, host, &a)),
+        TOPO_DIFF_TOOL => diff_topology(host, &a),
+        LAB_LIST_TOOL => list_procedures(host, &a),
+        DISCOVER_TOOL => return Ok(discover_topology(ctx, host, &a)),
+        LAB_TOOL => return Ok(run_procedure(ctx, host, &a)),
+        NOTE_CREATE_TOOL => return Ok(create_note(ctx, host, &a)),
+        NOTE_APPEND_TOOL => return Ok(append_note(ctx, host, &a)),
         _ => Err("Herramienta desconocida".into()),
     };
     // Lecturas: una línea de auditoría sin argumentos (pueden traer texto del agente).
@@ -1020,6 +1108,14 @@ pub fn needs_approval(cfg: &McpConfig, local_session: bool) -> bool {
 
 /// Comprobaciones comunes antes de escribir en un equipo; devuelve la decisión ya auditada.
 fn gate(ctx: &Ctx, host: &dyn Host, tool: &str, info: &ConnInfo, session: &Session, command: &str) -> Result<Option<String>, String> {
+    gate_with(ctx, host, tool, info, session, command, None, false)
+}
+
+/// `gate` con el texto extra del diálogo (`subject`) y, con `always`, aprobación aunque la política
+/// «Aprobar cada comando» esté apagada (las acciones de agentes nunca se envían sin preguntar; la
+/// ventana de consultas sigue valiendo si todas las líneas califican).
+#[allow(clippy::too_many_arguments)]
+fn gate_with(ctx: &Ctx, host: &dyn Host, tool: &str, info: &ConnInfo, session: &Session, command: &str, subject: Option<&str>, always: bool) -> Result<Option<String>, String> {
     let deny = |decision: &str, risk: Option<&str>, msg: String| {
         audit(ctx, host, tool, Some(&info.id), Some(&info.name), Some(command), risk, decision);
         host.activity(tool, &info.name, command, false);
@@ -1033,7 +1129,7 @@ fn gate(ctx: &Ctx, host: &dyn Host, tool: &str, info: &ConnInfo, session: &Sessi
         return deny("solo_lectura", None, crate::connection::READ_ONLY.into());
     }
     let local = session.session_type == SessionType::Local;
-    if !needs_approval(ctx.cfg, local) {
+    if !always && !needs_approval(ctx.cfg, local) {
         let risk = host.query_ui("risk", json!({ "command": command })).and_then(|v| v.as_str().map(str::to_string));
         // Sin la política igual se pregunta lo que puede cortar servicio, como en scripts, difusión
         // y Notas; también si la interfaz no clasificó el comando (no se sabe qué riesgo tiene).
@@ -1042,7 +1138,7 @@ fn gate(ctx: &Ctx, host: &dyn Host, tool: &str, info: &ConnInfo, session: &Sessi
             return Ok(risk);
         }
     }
-    let v = host.ask(&ApprovalReq { tool, connection: Some(&info.id), target: &info.name, detail: command, client: ctx.client });
+    let v = host.ask(&ApprovalReq { tool, connection: Some(&info.id), target: &info.name, detail: command, subject, client: ctx.client });
     let risk = v.risk.as_deref().filter(|r| matches!(*r, "read" | "change" | "disruptive"));
     match v.kind {
         VerdictKind::Approved => {
@@ -1070,7 +1166,7 @@ fn run_command(ctx: &Ctx, host: &dyn Host, a: &Args) -> Result<Out, String> {
     let max = a.int("max_chars", 1000, RUN_MAX, RUN_DEFAULT)? as usize;
     let (info, session) = conn(ctx, host, id)?;
     let risk = gate(ctx, host, "run_command", &info, &session, &command)?;
-    let r = host.run(id, &command, timeout)?;
+    let r = host.run(id, &command, timeout, false)?;
     host.activity("run_command", &info.name, &command, r.ran);
     if !r.ran {
         return Err(r.error.unwrap_or_else(|| "No se pudo ejecutar".into()));
@@ -1143,7 +1239,7 @@ fn run_commands(ctx: &Ctx, host: &dyn Host, a: &Args) -> Result<Out, String> {
             stopped = Some(i);
             break;
         }
-        let r = match host.run(id, cmd, timeout.min(left)) {
+        let r = match host.run(id, cmd, timeout.min(left), false) {
             Ok(r) => r,
             Err(e) => {
                 results.push(json!({ "command": cmd, "completed": false, "error": e }));
@@ -1203,7 +1299,7 @@ fn send_command(ctx: &Ctx, host: &dyn Host, a: &Args) -> Result<Out, String> {
 fn open_session(ctx: &Ctx, host: &dyn Host, a: &Args) -> Result<Out, String> {
     let wanted = a.str_req("name", 256)?;
     let session = visible_sessions(ctx, host).into_iter().find(|s| s.name == wanted).ok_or("No existe una sesión visible con ese nombre. Usa list_sessions")?;
-    let v = host.ask(&ApprovalReq { tool: "open_session", connection: None, target: &session.name, detail: "Abrir sesión", client: ctx.client });
+    let v = host.ask(&ApprovalReq { tool: "open_session", connection: None, target: &session.name, detail: "Abrir sesión", subject: None, client: ctx.client });
     let decision = match v.kind {
         VerdictKind::Approved => "aprobado",
         VerdictKind::TimedOut => "tiempo_agotado",
@@ -1219,6 +1315,510 @@ fn open_session(ctx: &Ctx, host: &dyn Host, a: &Args) -> Result<Out, String> {
     host.open_session(&session.id);
     host.activity("open_session", &session.name, "open_session", true);
     Ok(text_out("Sesión abriéndose. Espera unos segundos y usa list_connections para obtener su id.".into()))
+}
+
+// ---------- Acciones de agentes: topología, CLI Lab y notas ----------
+//
+// La lógica de Topología (comandos por fabricante, parsers, fusión) y de CLI Lab (líneas sin
+// comentarios, plantillas, riesgo, criterio de error) vive en la interfaz: Rust se la pide por
+// `query_ui` (src/lib/mcpActions.ts) y vuelve a validar lo que va a enviar o mostrar. Rust decide
+// la aprobación, la visibilidad, el solo lectura, los topes, la auditoría y el enmascarado.
+
+/// Error informado por la interfaz en una consulta (`{ "error": "…" }`).
+fn ui_error(v: &Value) -> Option<String> {
+    v.get("error").and_then(Value::as_str).map(|e| crate::mcp_audit::clean(e, 300))
+}
+
+/// Comandos que propone la interfaz (plan de descubrimiento, líneas de un procedimiento): cada uno de
+/// UNA línea, visible tal cual (sin control ni caracteres invisibles) y dentro del tope. Si alguno
+/// no cumple no se envía nada: lo aprobado debe ser exactamente lo enviado.
+fn ui_lines(items: &[Value], max: usize, what: &str) -> Result<Vec<String>, String> {
+    if items.is_empty() || items.len() > max {
+        return Err(format!("{what} debe tener entre 1 y {max} líneas"));
+    }
+    items
+        .iter()
+        .map(|x| {
+            x.as_str()
+                .filter(|s| s.chars().count() <= MAX_COMMAND && !s.contains('\n') && crate::mcp::visible_command(s).is_ok_and(|v| v == *s))
+                .map(str::to_string)
+                .ok_or_else(|| format!("{what}: una línea no se puede mostrar tal cual; no se envió nada"))
+        })
+        .collect()
+}
+
+fn risk_of(v: Option<&Value>) -> Value {
+    match v.and_then(Value::as_str) {
+        Some(r @ ("read" | "change" | "disruptive")) => json!(r),
+        _ => Value::Null,
+    }
+}
+
+/// Pestaña ocupada por un script o en solo lectura: se rechaza (y se audita) antes de pedirle nada a
+/// la interfaz. `gate` lo vuelve a revisar justo antes de la aprobación.
+fn precheck(ctx: &Ctx, host: &dyn Host, tool: &str, info: &ConnInfo) -> Result<(), String> {
+    let why = if host.busy(&info.id) {
+        Some(("bloqueado", crate::scripts::BUSY))
+    } else if info.read_only {
+        Some(("solo_lectura", crate::connection::READ_ONLY))
+    } else {
+        None
+    };
+    if let Some((decision, msg)) = why {
+        audit(ctx, host, tool, Some(&info.id), Some(&info.name), None, None, decision);
+        host.activity(tool, &info.name, tool, false);
+        return Err(msg.into());
+    }
+    Ok(())
+}
+
+fn link_json(l: &Value) -> Value {
+    json!({ "a": clean(l.get("a"), 128), "aPort": clean(l.get("aPort"), 64), "b": clean(l.get("b"), 128), "bPort": clean(l.get("bPort"), 64), "proto": clean(l.get("proto"), 16) })
+}
+
+fn str_list(v: Option<&Value>, take: usize, max: usize) -> Vec<Value> {
+    v.and_then(Value::as_array).map(|a| a.iter().take(take).map(|x| clean(Some(x), max)).collect()).unwrap_or_default()
+}
+
+/// Cambios de la topología respecto de un snapshot (`diffTopology` de la interfaz, el de la vista
+/// Snapshots). Solo lectura.
+fn diff_topology(host: &dyn Host, a: &Args) -> Result<Out, String> {
+    let snap = a.line_opt("snapshot", 128)?;
+    let (offset, limit) = (a.cursor()?, a.int("limit", 1, MAX_PAGE as u64, PAGE as u64)? as usize);
+    let v = host.query_ui("topology_diff", json!({ "snapshot": snap })).ok_or(UI_DOWN)?;
+    if let Some(e) = ui_error(&v) {
+        return Err(e);
+    }
+    let list = |k: &str| v.get(k).and_then(Value::as_array).map(|x| x.iter().take(50_000).cloned().collect::<Vec<_>>()).unwrap_or_default();
+    let (an, rn, al, rl) = (list("addedNodes"), list("removedNodes"), list("addedLinks"), list("removedLinks"));
+    let mut all: Vec<Value> = an.iter().map(|n| json!({ "change": "equipo_nuevo", "name": clean(Some(n), 128) })).collect();
+    all.extend(rn.iter().map(|n| json!({ "change": "equipo_retirado", "name": clean(Some(n), 128) })));
+    all.extend(al.iter().map(|l| json!({ "change": "enlace_nuevo", "link": link_json(l) })));
+    all.extend(rl.iter().map(|l| json!({ "change": "enlace_retirado", "link": link_json(l) })));
+    let snapshots: Vec<Value> = list("snapshots").iter().take(100).map(|s| json!({ "name": clean(s.get("name"), 128), "ts": num(s.get("ts")) })).collect();
+    let (items, next) = page(&all, offset, limit);
+    Ok(json_out(json!({
+        "snapshot": clean(v.get("snapshot"), 128),
+        "snapshotTs": num(v.get("ts")),
+        "snapshots": snapshots,
+        "addedNodes": an.len(), "removedNodes": rn.len(), "addedLinks": al.len(), "removedLinks": rl.len(),
+        "changes": items,
+        "total": all.len(),
+        "nextCursor": next,
+    })))
+}
+
+/// Descubre vecinos en una conexión y los suma a la topología: el plan (comandos de consulta por
+/// fabricante y fuentes activas) y la fusión son los de Topología, en la interfaz; aquí se aprueba
+/// la lista exacta, se envía tal cual y se devuelve un resumen. Nunca salta a otro equipo, nunca
+/// borra ni edita equipos y nunca usa contraseñas.
+fn discover_topology(ctx: &Ctx, host: &dyn Host, a: &Args) -> Result<Out, String> {
+    let id = a.conn_id()?;
+    let (info, session) = conn(ctx, host, id)?;
+    if session.session_type == SessionType::Local {
+        return Err("La topología se descubre en equipos de red: la terminal local no aplica".into());
+    }
+    precheck(ctx, host, DISCOVER_TOOL, &info)?;
+    let plan = host.query_ui("topology_plan", json!({ "connection_id": id })).ok_or(UI_DOWN)?;
+    if let Some(e) = ui_error(&plan) {
+        return Err(e);
+    }
+    let vendor = plan
+        .get("vendor")
+        .and_then(Value::as_str)
+        .filter(|v| matches!(*v, "cisco" | "huawei" | "juniper" | "fortinet"))
+        .ok_or("La interfaz no informó el fabricante del equipo")?
+        .to_string();
+    let empty_list = Vec::new();
+    let commands = ui_lines(plan.get("commands").and_then(Value::as_array).unwrap_or(&empty_list), MAX_DISCOVERY, "El plan de descubrimiento")?;
+    let detail = commands.join("\n");
+    let subject = format!("Descubrir vecinos para Topología (comandos de {vendor})");
+    let risk = gate_with(ctx, host, DISCOVER_TOOL, &info, &session, &detail, Some(&subject), true)?;
+
+    let start = Instant::now();
+    let mut results = Vec::with_capacity(commands.len());
+    let mut sent = Vec::with_capacity(commands.len());
+    // Como en Topología: tras una lectura cortada no se envía nada más (el equipo puede seguir con
+    // esa salida) y lo que falta se informa como cortado (no da por retirado ningún enlace).
+    let mut cut: Option<String> = None;
+    for cmd in &commands {
+        let left = DISCOVERY_BUDGET.saturating_sub(start.elapsed());
+        if cut.is_none() && left < Duration::from_secs(1) {
+            cut = Some("Se agotó el plazo total del descubrimiento (600 s)".into());
+        }
+        if cut.is_some() {
+            results.push(json!({ "cmd": cmd, "out": "", "cut": true }));
+            sent.push(json!({ "command": cmd, "sent": false }));
+            continue;
+        }
+        match host.run(id, cmd, DISCOVERY_CMD.min(left), false) {
+            Ok(r) if r.ran => {
+                results.push(json!({ "cmd": cmd, "out": cap(&r.output, MAX_MERGE_OUTPUT).0, "cut": r.error.is_some() }));
+                sent.push(json!({ "command": cmd, "sent": true, "completed": r.error.is_none() }));
+                cut = r.error;
+            }
+            Ok(r) => {
+                results.push(json!({ "cmd": cmd, "out": "", "cut": true }));
+                sent.push(json!({ "command": cmd, "sent": false }));
+                cut = Some(r.error.unwrap_or_else(|| "No se pudo ejecutar".into()));
+            }
+            Err(e) => {
+                results.push(json!({ "cmd": cmd, "out": "", "cut": true }));
+                sent.push(json!({ "command": cmd, "sent": false }));
+                cut = Some(e);
+            }
+        }
+    }
+    host.activity(DISCOVER_TOOL, &info.name, "Descubrir vecinos", cut.is_none());
+    let merged = host
+        .query_ui_for("topology_merge", json!({ "connection_id": id, "vendor": vendor, "results": results }), MERGE_TIMEOUT)
+        .ok_or("La interfaz no respondió al sumar lo leído a la topología; revisa Herramientas › Topología")?;
+    if let Some(e) = ui_error(&merged) {
+        return Err(e);
+    }
+    let added_nodes = str_list(merged.get("addedNodes"), 200, 128);
+    let added_links: Vec<Value> = merged.get("addedLinks").and_then(Value::as_array).map(|a| a.iter().take(200).map(link_json).collect()).unwrap_or_default();
+    Ok(json_out(json!({
+        "connection": info.name,
+        "vendor": vendor,
+        "risk": risk,
+        "commands": sent,
+        "device": clean(merged.get("device"), 128),
+        "neighbors": num(merged.get("neighbors")),
+        "routingNeighbors": num(merged.get("routing")),
+        "macPorts": num(merged.get("macPorts")),
+        "addedNodes": added_nodes,
+        "addedNodesTotal": num(merged.get("addedNodesTotal")),
+        "addedLinks": added_links,
+        "addedLinksTotal": num(merged.get("addedLinksTotal")),
+        "staleLinks": num(merged.get("stale")),
+        "partial": cut.map(|c| crate::mcp_audit::clean(&c, 200)),
+        "notes": str_list(merged.get("notes"), 10, 300),
+    })))
+}
+
+/// Procedimientos de CLI Lab: notas sin protección con el prefijo de CLI Lab y nombre plano, en orden
+/// alfabético (estable para paginar).
+fn procedure_notes(host: &dyn Host) -> Vec<String> {
+    let mut names: Vec<String> = crate::notes::list(&host.notes_dir())
+        .into_iter()
+        .filter(|n| !n.protected && n.name.len() > SCRIPT_PREFIX.len() && n.name.starts_with(SCRIPT_PREFIX) && plain_note_name(&n.name))
+        .map(|n| n.name)
+        .collect();
+    names.sort();
+    names
+}
+
+/// Nota sin protección leída como archivo regular dentro de la carpeta de notas (sin enlaces).
+fn read_plain_note(host: &dyn Host, name: &str) -> Result<String, ()> {
+    let dir = host.notes_dir();
+    if !plain_note_name(name) || crate::notes::is_protected(&dir, name) {
+        return Err(());
+    }
+    read_checked(&dir.join(format!("{name}.txt")), &dir, || crate::notes::read(&dir, name))
+}
+
+fn max_risk(lines: &[Value]) -> Value {
+    let rank = |r: &Value| match r.as_str() {
+        Some("disruptive") => 2,
+        Some("change") => 1,
+        _ => 0,
+    };
+    lines.iter().map(|l| &l["risk"]).max_by_key(|r| rank(r)).cloned().unwrap_or(json!("read"))
+}
+
+fn list_procedures(host: &dyn Host, a: &Args) -> Result<Out, String> {
+    let (offset, limit) = (a.cursor()?, a.int("limit", 1, LAB_PAGE_MAX as u64, LAB_PAGE as u64)? as usize);
+    let names = procedure_notes(host);
+    let (names_page, next) = page(&names, offset, limit);
+    let texts: Vec<Value> = names_page.iter().map(|n| json!({ "name": n, "text": cap(&read_plain_note(host, n).unwrap_or_default(), MAX_LAB_TEXT).0 })).collect();
+    let parsed = if texts.is_empty() { json!([]) } else { host.query_ui("lab_parse", json!({ "procedures": texts })).ok_or(UI_DOWN)? };
+    let none = Value::Null;
+    let items: Vec<Value> = names_page
+        .iter()
+        .enumerate()
+        .map(|(i, n)| {
+            let p = parsed.get(i).unwrap_or(&none);
+            let lines: Vec<Value> = p
+                .get("lines")
+                .and_then(Value::as_array)
+                .map(|l| l.iter().take(MAX_LAB_LINES + 1).map(|x| json!({ "line": mask_text(&crate::mcp_audit::clean(x.get("line").and_then(Value::as_str).unwrap_or(""), 512)), "risk": risk_of(x.get("risk")) })).collect())
+                .unwrap_or_default();
+            let total = p.get("total").and_then(Value::as_u64).unwrap_or(lines.len() as u64);
+            let secret = str_list(p.get("secretVars"), MAX_VARS, 64);
+            let note = if !secret.is_empty() {
+                Some("Usa variables secretas: solo se ejecuta desde CLI Lab")
+            } else if total == 0 {
+                Some("No tiene comandos")
+            } else if total > MAX_LAB_LINES as u64 {
+                Some("Supera 50 líneas: solo se ejecuta desde CLI Lab")
+            } else {
+                None
+            };
+            json!({
+                "name": n[SCRIPT_PREFIX.len()..],
+                "lines": lines.iter().take(MAX_LAB_LINES).collect::<Vec<_>>(),
+                "totalLines": total,
+                "risk": max_risk(&lines),
+                "variables": str_list(p.get("vars"), MAX_VARS, 64),
+                "secretVariables": secret,
+                "runnable": note.is_none(),
+                "note": note,
+            })
+        })
+        .collect();
+    Ok(json_out(json!({ "procedures": items, "total": names.len(), "nextCursor": next })))
+}
+
+/// Valores de las variables de plantilla que pasa el agente: nombre con el juego de caracteres de las
+/// plantillas (`[\w.-]`), valor de UNA línea, no vacío, sin caracteres de control (salto de línea,
+/// retorno, tabulador, ESC) ni invisibles y dentro del tope. Así un valor no puede agregar líneas ni
+/// ocultar lo que se ve en el diálogo.
+fn lab_values(a: &Args) -> Result<Map<String, Value>, String> {
+    let m = match a.0.get("variables") {
+        None | Some(Value::Null) => return Ok(Map::new()),
+        Some(Value::Object(m)) => m,
+        Some(_) => return Err("`variables` debe ser un objeto { nombre: valor }".into()),
+    };
+    if m.len() > MAX_VARS {
+        return Err(format!("Máximo {MAX_VARS} variables"));
+    }
+    let mut out = Map::new();
+    for (k, v) in m {
+        if k.is_empty() || k.len() > 64 || !k.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-')) {
+            return Err(format!("Nombre de variable inválido: {}", crate::mcp_audit::clean(k, 64)));
+        }
+        let s = v.as_str().ok_or_else(|| format!("`variables.{k}` debe ser texto"))?;
+        if s.chars().count() > MAX_VAR_VALUE {
+            return Err(format!("`variables.{k}` supera {MAX_VAR_VALUE} caracteres"));
+        }
+        if s.trim().is_empty() {
+            return Err(format!("`variables.{k}` está vacía"));
+        }
+        if s.chars().any(|c| c.is_control() || crate::mcp::invisible_char(c)) {
+            return Err(format!("`variables.{k}` debe ser de una sola línea, sin caracteres de control ni invisibles"));
+        }
+        out.insert(k.clone(), Value::String(s.to_string()));
+    }
+    Ok(out)
+}
+
+/// Mientras corre un procedimiento del agente, la interfaz trata la pestaña como ocupada por CLI Lab
+/// (no inicia CLI Lab, difusión ni envíos de la paleta): sus líneas no se mezclan. Al terminar, por
+/// cualquier camino, se libera.
+struct LabMark<'a> {
+    host: &'a dyn Host,
+    id: &'a str,
+}
+
+impl Drop for LabMark<'_> {
+    fn drop(&mut self) {
+        let _ = self.host.query_ui("lab_done", json!({ "connection_id": self.id }));
+    }
+}
+
+/// Criterio para detener un procedimiento: el de CLI Lab (`cliError` sobre la respuesta sin mirar el
+/// eco y preguntas respondidas que no; la interfaz lo evalúa) más lo que Rust ya sabe (lectura cortada
+/// o error reconocido por `filexfer`, el mismo de run_commands). Si la interfaz no responde, se detiene.
+fn lab_failure(host: &dyn Host, r: &RunOutcome, cmd: &str) -> Option<String> {
+    if let Some(q) = &r.declined {
+        return Some(format!("Pidió confirmación y se respondió que no: {q}"));
+    }
+    if let Some(e) = &r.error {
+        return Some(e.clone());
+    }
+    match host.query_ui("lab_error", json!({ "output": cap(&r.output, MAX_MERGE_OUTPUT).0, "cmd": cmd })) {
+        None => Some("La interfaz no respondió al revisar la salida: se detuvo por seguridad".into()),
+        Some(v) => match v.get("error").and_then(Value::as_str) {
+            Some(e) => Some(e.to_string()),
+            None if !r.ok => Some("El equipo informó un error".into()),
+            None => None,
+        },
+    }
+}
+
+fn run_procedure(ctx: &Ctx, host: &dyn Host, a: &Args) -> Result<Out, String> {
+    let id = a.conn_id()?;
+    let name = a.line_opt("name", MAX_NOTE_NAME)?.ok_or("Falta `name` (usa list_procedures)")?;
+    let values = lab_values(a)?;
+    let timeout = Duration::from_secs(a.int("timeout_seconds", 5, 120, 30)?);
+    let max = a.int("max_chars", 500, BATCH_MAX_CHARS, BATCH_DEFAULT)? as usize;
+    let (info, session) = conn(ctx, host, id)?;
+    let note = format!("{SCRIPT_PREFIX}{name}");
+    let nf = || "No existe un procedimiento con ese nombre. Usa list_procedures".to_string();
+    if !procedure_notes(host).contains(&note) {
+        return Err(nf());
+    }
+    let text = read_plain_note(host, &note).map_err(|_| nf())?;
+    if text.chars().count() > MAX_LAB_TEXT {
+        return Err("El procedimiento es demasiado largo para un agente: ejecútalo desde CLI Lab".into());
+    }
+    precheck(ctx, host, LAB_TOOL, &info)?;
+    let prep = host.query_ui("lab_prepare", json!({ "connection_id": id, "text": text, "values": values })).ok_or(UI_DOWN)?;
+    if let Some(e) = ui_error(&prep) {
+        return Err(e);
+    }
+    // Desde aquí la interfaz marcó la pestaña como ocupada: se libera al salir, por cualquier camino.
+    let _mark = LabMark { host, id };
+    let rows = prep.get("lines").and_then(Value::as_array).cloned().unwrap_or_default();
+    let texts: Vec<Value> = rows.iter().map(|r| r.get("line").cloned().unwrap_or(Value::Null)).collect();
+    let lines = ui_lines(&texts, MAX_LAB_LINES, "El procedimiento")?;
+    let save: Vec<bool> = rows.iter().map(|r| r.get("save").and_then(Value::as_bool) == Some(true)).collect();
+    let detail = lines.join("\n");
+    let subject = format!("Procedimiento de CLI Lab «{}»", crate::mcp_audit::clean(name, MAX_NOTE_NAME));
+    let risk = gate_with(ctx, host, LAB_TOOL, &info, &session, &detail, Some(&subject), true)?;
+
+    let start = Instant::now();
+    let mut results = Vec::with_capacity(lines.len());
+    let mut stopped: Option<usize> = None;
+    for (i, cmd) in lines.iter().enumerate() {
+        let left = LAB_BUDGET.saturating_sub(start.elapsed());
+        if left < Duration::from_secs(1) {
+            results.push(json!({ "command": cmd, "completed": false, "error": "Se agotó el plazo total del procedimiento (600 s): no se envió" }));
+            stopped = Some(i);
+            break;
+        }
+        let r = match host.run(id, cmd, timeout.min(left), save.get(i).copied().unwrap_or(false)) {
+            Ok(r) => r,
+            Err(e) => {
+                results.push(json!({ "command": cmd, "completed": false, "error": e }));
+                stopped = Some(i);
+                break;
+            }
+        };
+        if !r.ran {
+            results.push(json!({ "command": cmd, "completed": false, "error": r.error.unwrap_or_else(|| "No se pudo ejecutar".into()) }));
+            stopped = Some(i);
+            break;
+        }
+        let why = lab_failure(host, &r, cmd);
+        let mut row = run_json(cmd, r, max, BATCH_MAX_CHARS);
+        if let Some(w) = &why {
+            row["stopReason"] = json!(mask_text(&crate::mcp_audit::clean(w, 300)));
+            results.push(row);
+            stopped = Some(i);
+            break;
+        }
+        results.push(row);
+    }
+    host.activity(LAB_TOOL, &info.name, &subject, stopped.is_none());
+    let skipped: Vec<&String> = stopped.map(|i| lines[i + 1..].iter().collect()).unwrap_or_default();
+    Ok(json_out(json!({
+        "connection": info.name,
+        "procedure": name,
+        "risk": risk,
+        "results": results,
+        "completed": stopped.is_none(),
+        "stoppedAt": stopped,
+        "skipped": skipped,
+    })))
+}
+
+/// Nombre de nota que un agente puede crear o modificar: plano (sin rutas ni caracteres que `notes`
+/// quitaría, así la ruta es exactamente `<nombre>.txt`), visible, dentro del tope, no reservado en
+/// Windows y que no sea un procedimiento de CLI Lab.
+fn agent_note_name(name: &str) -> Result<(), String> {
+    if !plain_note_name(name) || name.chars().any(crate::mcp::invisible_char) || name.chars().count() > MAX_NOTE_NAME {
+        return Err("Nombre de nota inválido: sin rutas, sin / \\ : * ? \" < > | ni caracteres de control o invisibles, y sin puntos ni espacios al inicio o al final".into());
+    }
+    if crate::servers::reserved_device_name(name) {
+        return Err(format!("«{name}» es un nombre reservado en Windows"));
+    }
+    if name.to_lowercase().starts_with(&SCRIPT_PREFIX.to_lowercase()) {
+        return Err(format!("Los nombres «{SCRIPT_PREFIX}…» son procedimientos de CLI Lab: un agente no los crea ni los modifica"));
+    }
+    Ok(())
+}
+
+/// Texto que un agente escribe en una nota: saltos de línea normalizados, sin caracteres de control
+/// ni invisibles (lo que se aprueba es lo que se guarda).
+fn note_text(a: &Args, k: &str) -> Result<String, String> {
+    let raw = a.str_req(k, MAX_NOTE_TEXT)?;
+    crate::mcp::visible_command(raw).map_err(|e| if e.starts_with("Comando vacío") { format!("Falta `{k}`") } else { e.replacen("El comando", "El texto", 1) })
+}
+
+/// Existe una nota (protegida o no) con ese nombre, sin distinguir mayúsculas (macOS y Windows no lo hacen).
+fn note_exists(dir: &Path, name: &str) -> bool {
+    let low = name.to_lowercase();
+    crate::notes::list(dir).iter().any(|n| n.name.to_lowercase() == low)
+}
+
+/// Aprobación de una nota: siempre se pregunta (sin ventana de consultas ni política) y se audita.
+fn note_gate(ctx: &Ctx, host: &dyn Host, tool: &str, name: &str, text: &str, subject: &str) -> Result<(), String> {
+    let v = host.ask(&ApprovalReq { tool, connection: None, target: name, detail: text, subject: Some(subject), client: ctx.client });
+    let decision = match v.kind {
+        VerdictKind::Approved => "aprobado",
+        VerdictKind::TimedOut => "tiempo_agotado",
+        VerdictKind::Busy => "bloqueado",
+        // La ventana de consultas nunca escribe notas.
+        VerdictKind::Rejected | VerdictKind::AutoWindow => "rechazado",
+    };
+    audit(ctx, host, tool, None, Some(name), Some(text), None, decision);
+    match decision {
+        "aprobado" => Ok(()),
+        d => {
+            host.activity(tool, name, subject, false);
+            Err(match d {
+                "tiempo_agotado" => "Nadie aprobó la nota a tiempo (2 minutos): se rechazó",
+                "bloqueado" => "Hay demasiadas solicitudes esperando aprobación; reintenta después",
+                _ => "El usuario rechazó escribir la nota",
+            }
+            .into())
+        }
+    }
+}
+
+fn note_name_arg<'a>(a: &Args<'a>) -> Result<&'a str, String> {
+    let name = a.line_opt("name", MAX_NOTE_NAME)?.ok_or("Falta `name`")?;
+    agent_note_name(name)?;
+    Ok(name)
+}
+
+fn create_note(ctx: &Ctx, host: &dyn Host, a: &Args) -> Result<Out, String> {
+    let name = note_name_arg(a)?;
+    let text = note_text(a, "content")?;
+    let dir = host.notes_dir();
+    let exists = "Ya existe una nota con ese nombre (también cuentan las protegidas): elige otro o usa append_note";
+    if note_exists(&dir, name) {
+        return Err(exists.into());
+    }
+    note_gate(ctx, host, NOTE_CREATE_TOOL, name, &text, "Nota nueva")?;
+    // Se revisa otra vez: el usuario pudo crearla mientras decidía. Nunca se sobrescribe.
+    if note_exists(&dir, name) {
+        return Err(exists.into());
+    }
+    crate::notes::save(&dir, name, &format!("{text}\n"))?;
+    let _ = host.query_ui("note_saved", json!({ "name": name }));
+    host.activity(NOTE_CREATE_TOOL, name, "Nota nueva", true);
+    Ok(json_out(json!({ "note": name, "created": true, "chars": text.chars().count() })))
+}
+
+fn append_note(ctx: &Ctx, host: &dyn Host, a: &Args) -> Result<Out, String> {
+    let name = note_name_arg(a)?;
+    let text = note_text(a, "text")?;
+    let nf = "No existe una nota sin protección con ese nombre (resources/list muestra las notas)";
+    let current = || -> Result<String, String> {
+        let dir = host.notes_dir();
+        if !crate::notes::list(&dir).iter().any(|n| n.name == name && !n.protected) {
+            return Err(nf.into());
+        }
+        read_plain_note(host, name).map_err(|_| nf.to_string())
+    };
+    let too_big = |now: &str| now.chars().count() + text.chars().count() + 2 > MAX_NOTE_TOTAL;
+    if too_big(&current()?) {
+        return Err(format!("La nota quedaría sobre {MAX_NOTE_TOTAL} caracteres: crea una nota nueva"));
+    }
+    note_gate(ctx, host, NOTE_APPEND_TOOL, name, &text, "Agregar al final de la nota")?;
+    // Se relee tras la aprobación: se agrega a lo que hay ahora (el usuario pudo editarla o protegerla).
+    let now = current()?;
+    if too_big(&now) {
+        return Err(format!("La nota quedaría sobre {MAX_NOTE_TOTAL} caracteres: crea una nota nueva"));
+    }
+    let sep = if now.is_empty() || now.ends_with('\n') { "" } else { "\n" };
+    crate::notes::save(&host.notes_dir(), name, &format!("{now}{sep}{text}\n"))?;
+    let _ = host.query_ui("note_saved", json!({ "name": name }));
+    host.activity(NOTE_APPEND_TOOL, name, "Agregar a la nota", true);
+    Ok(json_out(json!({ "note": name, "appendedChars": text.chars().count(), "totalChars": now.chars().count() + sep.len() + text.chars().count() + 1 })))
 }
 
 // ---------- Recursos ----------
@@ -1452,7 +2052,7 @@ pub fn get_prompt(cfg: &McpConfig, name: &str, args: Option<&Value>) -> Result<V
             )
         }
         "salud_topologia" => format!(
-            "Haz un resumen de salud de la red registrada en NetTerminal.\n\n1. get_topology (section summary) para conteos y la lista «Requieren atención» (si no hay datos vivos, dilo).\n2. get_monitors para sondas caídas o con pérdida.\n3. get_topology (section links) solo si necesitas detalle de tráfico de los enlaces señalados.\n\nNo ejecutes comandos en los equipos para este resumen. {rules}\n\nEntrega: estado general, enlaces y monitores con problemas ordenados por severidad, y qué revisar primero."
+            "Haz un resumen de salud de la red registrada en NetTerminal.\n\n1. get_topology (section summary) para conteos y la lista «Requieren atención» (si no hay datos vivos, dilo).\n2. get_monitors para sondas caídas o con pérdida.\n3. get_topology (section links) solo si necesitas detalle de tráfico de los enlaces señalados.\n4. diff_topology para ver equipos y enlaces nuevos o retirados respecto del último snapshot (si no hay snapshots, dilo).\n\nNo ejecutes comandos en los equipos para este resumen. {rules}\n\nEntrega: estado general, enlaces y monitores con problemas ordenados por severidad, y qué revisar primero."
         ),
         _ => format!(
             "Revisa la interfaz «{i}» en la conexión «{c}».\n\n1. get_session_info con connection_id «{c}» para la plataforma.\n2. list_commands con esa plataforma y query «interface» (riesgo read).\n3. Revisa estado, descripción, velocidad, dúplex, VLAN o modo, contadores de errores y descartes de «{i}».\n\n{exec}\n{rules}\n\nEntrega: diagnóstico breve con la evidencia y, si hay un problema, la causa probable.",
@@ -1508,6 +2108,45 @@ pub(crate) mod testhost {
         pub fail_on: Option<String>,
         /// Riesgo que informa la interfaz simulada para cualquier comando.
         pub risk: &'static str,
+        /// Consultas recibidas por la interfaz simulada (tipo y argumentos).
+        pub queries: Mutex<Vec<(String, Value)>>,
+        /// `answer` de cada comando enviado (confirmar preguntas del equipo).
+        pub answers: Mutex<Vec<bool>>,
+        /// Carpeta de datos no disponible (cifrada y bloqueada).
+        pub blocked: Option<&'static str>,
+        /// Módulo Topología desactivado en Ajustes (la interfaz rechaza el plan y los cambios).
+        pub topo_off: bool,
+        /// La interfaz (comprometida o con un error) devuelve una línea con un salto oculto.
+        pub ui_bad_line: bool,
+    }
+
+    /// Interfaz simulada de CLI Lab: líneas sin comentarios, plantillas {{x}} y variables secretas
+    /// (nombre con "pass"); solo para las pruebas (la real es src/lib/mcpActions.ts).
+    fn lab_prepare(args: &Value, bad: bool) -> Value {
+        let text = args["text"].as_str().unwrap_or("");
+        let values = args["values"].as_object().cloned().unwrap_or_default();
+        let re = regex::Regex::new(r"\{\{\s*([\w.-]+)\s*\}\}").unwrap();
+        let vars: Vec<String> = re.captures_iter(text).map(|c| c[1].to_string()).collect();
+        if vars.iter().any(|v| v.contains("pass")) {
+            return json!({ "error": "El procedimiento usa variables secretas: ejecútalo desde CLI Lab" });
+        }
+        if let Some(k) = values.keys().find(|k| !vars.contains(k)) {
+            return json!({ "error": format!("Variable desconocida: {k}") });
+        }
+        if let Some(v) = vars.iter().find(|v| !values.contains_key(*v)) {
+            return json!({ "error": format!("Falta la variable: {v}") });
+        }
+        let filled = re.replace_all(text, |c: &regex::Captures| values[&c[1]].as_str().unwrap_or("").to_string());
+        let mut lines: Vec<Value> = filled
+            .split('\n')
+            .map(|l| l.trim_end())
+            .filter(|l| !l.trim().is_empty() && !l.trim_start().starts_with(['!', '#']))
+            .map(|l| json!({ "line": l, "risk": if l.starts_with("show") { "read" } else { "change" }, "save": l == "write memory" }))
+            .collect();
+        if bad {
+            lines.push(json!({ "line": "show clock\rreload", "risk": "read" }));
+        }
+        json!({ "lines": lines })
     }
 
     pub fn session(id: &str, name: &str, t: SessionType) -> Session {
@@ -1541,6 +2180,10 @@ pub(crate) mod testhost {
             w("notes/protegida.ntenc", "PROTEGIDO_SECRETO");
             w("notes/vieja.txt", "PROTEGIDO_SECRETO resto de nota protegida");
             w("notes/vieja.ntenc", "cifrado");
+            w("notes/Script vlan.txt", "! Crea una VLAN\nconfigure terminal\nvlan {{vlan}}\n name {{nombre}}\nend\nwrite memory\n");
+            w("notes/Script estado.txt", "show clock\nshow version\n");
+            w("notes/Script clave.txt", "configure terminal\nusername admin secret {{password}}\nend\n");
+            w("notes/Script protegido.ntenc", "cifrado");
             w("backups/sw1/2026-11-01_100000.txt", "hostname sw1\nusername admin secret 0 ClaveRespaldoA\ninterface Gi1/0/1\n description uplink\n");
             w("backups/sw1/2026-11-09_100000.txt", "hostname sw1\nusername admin secret 0 ClaveRespaldoB\ninterface Gi1/0/1\n description core\n shutdown\n");
             w("backups/sw1/.secret-key", "x");
@@ -1583,6 +2226,11 @@ pub(crate) mod testhost {
                 run_delay: Duration::ZERO,
                 fail_on: None,
                 risk: "read",
+                queries: Mutex::new(vec![]),
+                answers: Mutex::new(vec![]),
+                blocked: None,
+                topo_off: false,
+                ui_bad_line: false,
             }
         }
     }
@@ -1618,7 +2266,11 @@ pub(crate) mod testhost {
         fn topology_path(&self) -> PathBuf {
             self.dir.join("topology.json")
         }
+        fn blocked(&self) -> Option<&'static str> {
+            self.blocked
+        }
         fn query_ui(&self, kind: &str, args: Value) -> Option<Value> {
+            self.queries.lock().unwrap().push((kind.to_string(), args.clone()));
             if !self.ui {
                 return None;
             }
@@ -1653,6 +2305,31 @@ pub(crate) mod testhost {
                     json!({ "unified": out, "stats": { "added": add, "removed": rem, "same": 0 } })
                 }
                 "risk" => json!(self.risk),
+                "topology_plan" if self.topo_off => json!({ "error": "El módulo Topología está desactivado en Ajustes › Módulos" }),
+                "topology_plan" => {
+                    let mut cmds = vec![json!("show cdp neighbors detail"), json!("show lldp neighbors detail")];
+                    if self.ui_bad_line {
+                        cmds.push(json!("show clock\nreload"));
+                    }
+                    json!({ "vendor": "cisco", "commands": cmds })
+                }
+                "topology_merge" => json!({ "device": "core-sw01", "neighbors": 1, "routing": 0, "macPorts": 0, "addedNodes": ["sw9\u{202E}"], "addedNodesTotal": 1,
+                    "addedLinks": [{ "a": "core-sw01", "aPort": "Gi1/0/1", "b": "sw9", "bPort": "Gi0/1", "proto": "CDP" }], "addedLinksTotal": 1, "stale": 0, "notes": [] }),
+                "topology_diff" if self.topo_off => json!({ "error": "El módulo Topología está desactivado en Ajustes › Módulos" }),
+                "topology_diff" => json!({ "snapshot": "antes", "ts": 1, "snapshots": [{ "name": "antes", "ts": 1 }], "addedNodes": ["sw2"], "removedNodes": ["sw0"],
+                    "addedLinks": [{ "a": "sw1", "aPort": "Gi1/0/1", "b": "sw2", "bPort": "Gi0/1", "proto": "CDP" }], "removedLinks": [] }),
+                "lab_parse" => Value::Array(
+                    args["procedures"].as_array().unwrap().iter().map(|p| {
+                        let r = lab_prepare(&json!({ "text": p["text"], "values": {} }), false);
+                        let text = p["text"].as_str().unwrap_or("");
+                        let secret: Vec<&str> = if text.contains("{{password}}") { vec!["password"] } else { vec![] };
+                        json!({ "lines": text.lines().filter(|l| !l.starts_with('!')).map(|l| json!({ "line": l, "risk": if l.starts_with("show") { "read" } else { "change" } })).collect::<Vec<_>>(),
+                            "vars": r.get("vars").cloned().unwrap_or(json!([])), "secretVars": secret })
+                    }).collect(),
+                ),
+                "lab_prepare" => lab_prepare(&args, self.ui_bad_line),
+                "lab_error" => json!({ "error": if args["output"].as_str().unwrap_or("").contains("% Invalid") { Value::String("% Invalid input detected at '^' marker.".into()) } else { Value::Null } }),
+                "lab_done" | "note_saved" => json!(true),
                 _ => return None,
             })
         }
@@ -1664,8 +2341,9 @@ pub(crate) mod testhost {
             self.sent.lock().unwrap().push((id.into(), data.into()));
             Ok(format!("{data}\nenable secret 5 $1$x$HASHSECRETO\ncore-sw01#"))
         }
-        fn run(&self, id: &str, command: &str, _t: Duration) -> Result<RunOutcome, String> {
+        fn run(&self, id: &str, command: &str, _t: Duration, answer: bool) -> Result<RunOutcome, String> {
             self.sent.lock().unwrap().push((id.into(), command.into()));
+            self.answers.lock().unwrap().push(answer);
             std::thread::sleep(self.run_delay);
             if self.fail_on.as_deref() == Some(command) {
                 return Ok(RunOutcome { output: format!("{command}\r\n% Invalid input detected at '^' marker.\r\ncore-sw01#"), ok: false, declined: None, error: None, ran: true });
@@ -1689,7 +2367,7 @@ mod tests {
     use crate::mcp::{Client, DataScopes, McpConfig, Verdict, VerdictKind, Visibility};
 
     fn cfg() -> McpConfig {
-        McpConfig { enabled: true, port: 0, token: "tok-0123456789abcdef01234567".into(), require_approval: true, read_only: false, visibility: Visibility::All, scopes: DataScopes::default(), audit: true }
+        McpConfig { enabled: true, port: 0, token: "tok-0123456789abcdef01234567".into(), require_approval: true, read_only: false, visibility: Visibility::All, scopes: DataScopes::default(), audit: true, actions: false }
     }
 
     fn client() -> Client {
@@ -2312,5 +2990,392 @@ mod tests {
         sh.set_key(None);
         assert_eq!(read_resource(&ctx, &h, "netterminal://notes/red").unwrap_err().code, -32002);
         crate::datacrypt::unregister(&sh);
+    }
+
+    // ---------- Acciones de agentes: topología, CLI Lab y notas ----------
+
+    fn acts() -> McpConfig {
+        McpConfig { actions: true, ..cfg() }
+    }
+
+    fn names(c: &McpConfig) -> Vec<String> {
+        tools(c).iter().map(|t| t["name"].as_str().unwrap().to_string()).collect()
+    }
+
+    fn queried(h: &FakeHost, kind: &str) -> usize {
+        h.queries.lock().unwrap().iter().filter(|(k, _)| k == kind).count()
+    }
+
+    const ACTIONS: [&str; 4] = [DISCOVER_TOOL, LAB_TOOL, NOTE_CREATE_TOOL, NOTE_APPEND_TOOL];
+
+    /// Las acciones solo se anuncian (y solo se pueden llamar) con el interruptor encendido y fuera de
+    /// solo lectura; las lecturas nuevas siempre, con readOnlyHint.
+    #[test]
+    fn actions_need_the_switch_and_are_hidden_in_read_only() {
+        let h = FakeHost::new();
+        let off = names(&cfg());
+        assert!(off.contains(&TOPO_DIFF_TOOL.to_string()) && off.contains(&LAB_LIST_TOOL.to_string()));
+        let ro = McpConfig { read_only: true, ..acts() };
+        for c in [cfg(), ro] {
+            let n = names(&c);
+            for t in ACTIONS {
+                assert!(!n.contains(&t.to_string()), "{t}");
+                let cl = client();
+                let ctx = Ctx { cfg: &c, client: &cl };
+                let e = call(&ctx, &h, t, Some(&json!({ "connection_id": "t1#1", "name": "nota", "content": "x", "text": "x" }))).err().unwrap();
+                assert_eq!(e.code, -32602, "{t}");
+            }
+        }
+        let on = tools(&acts());
+        for t in ACTIONS {
+            let def = on.iter().find(|x| x["name"] == t).unwrap_or_else(|| panic!("{t}"));
+            assert_eq!(def["annotations"]["readOnlyHint"], false, "{t}");
+        }
+        assert_eq!(on.iter().find(|x| x["name"] == LAB_TOOL).unwrap()["annotations"]["destructiveHint"], true);
+        for t in [TOPO_DIFF_TOOL, LAB_LIST_TOOL] {
+            assert_eq!(on.iter().find(|x| x["name"] == t).unwrap()["annotations"]["readOnlyHint"], true, "{t}");
+        }
+        // Sin notas en Ajustes: ni procedimientos ni notas.
+        let no_notes = McpConfig { scopes: DataScopes { notes: false, ..DataScopes::default() }, ..acts() };
+        let n = names(&no_notes);
+        for t in [LAB_LIST_TOOL, LAB_TOOL, NOTE_CREATE_TOOL, NOTE_APPEND_TOOL] {
+            assert!(!n.contains(&t.to_string()), "{t}");
+        }
+        assert!(n.contains(&DISCOVER_TOOL.to_string()));
+        assert!(h.asked.lock().unwrap().is_empty() && h.sent.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn discover_sends_exactly_the_approved_plan_and_returns_a_summary() {
+        let h = FakeHost::new();
+        let o = call_ok(&acts(), &h, DISCOVER_TOOL, json!({ "connection_id": "t1#1" }));
+        let asked = h.asked.lock().unwrap().clone();
+        assert_eq!(asked, [(DISCOVER_TOOL.to_string(), "show cdp neighbors detail\nshow lldp neighbors detail".to_string())]);
+        let sent: Vec<String> = h.sent.lock().unwrap().iter().map(|(_, c)| c.clone()).collect();
+        assert_eq!(sent, ["show cdp neighbors detail", "show lldp neighbors detail"]);
+        assert!(h.answers.lock().unwrap().iter().all(|a| !a), "el descubrimiento nunca confirma preguntas");
+        // La fusión recibió lo leído, comando por comando.
+        let q = h.queries.lock().unwrap();
+        let merge = &q.iter().find(|(k, _)| k == "topology_merge").unwrap().1;
+        assert_eq!(merge["vendor"], "cisco");
+        assert_eq!(merge["results"].as_array().unwrap().len(), 2);
+        drop(q);
+        let v = o.structured.unwrap();
+        assert_eq!(v["addedNodes"], json!(["sw9"]), "sin caracteres de dirección");
+        assert_eq!(v["addedLinks"][0]["b"], "sw9");
+        assert_eq!(v["partial"], Value::Null);
+        assert_eq!(h.audits.lock().unwrap().last().unwrap()["decision"], "aprobado");
+        assert_clean(DISCOVER_TOOL, &o.text);
+    }
+
+    /// Rechazos del descubrimiento: sin enviar nada y, salvo lo indicado, sin pedir aprobación.
+    #[test]
+    fn discover_rejections() {
+        let h = FakeHost::new();
+        assert_eq!(call_err(&acts(), &h, DISCOVER_TOOL, json!({ "connection_id": "t2#1" })), crate::connection::READ_ONLY);
+        let marked = McpConfig { visibility: Visibility::parse("marked", &["s2".into()]), ..acts() };
+        assert_eq!(call_err(&marked, &h, DISCOVER_TOOL, json!({ "connection_id": "t1#1" })), NOT_FOUND);
+        assert!(call_err(&acts(), &h, DISCOVER_TOOL, json!({ "connection_id": "t3#1" })).contains("terminal local"));
+        assert_eq!(queried(&h, "topology_plan"), 0, "lo rechazado no llega a la interfaz");
+        let mut busy = FakeHost::new();
+        busy.busy = vec!["t1#1".into()];
+        assert_eq!(call_err(&acts(), &busy, DISCOVER_TOOL, json!({ "connection_id": "t1#1" })), crate::scripts::BUSY);
+        let mut off = FakeHost::new();
+        off.topo_off = true;
+        assert!(call_err(&acts(), &off, DISCOVER_TOOL, json!({ "connection_id": "t1#1" })).contains("desactivado"));
+        let mut bad = FakeHost::new();
+        bad.ui_bad_line = true;
+        assert!(call_err(&acts(), &bad, DISCOVER_TOOL, json!({ "connection_id": "t1#1" })).contains("no se envió nada"));
+        let mut down = FakeHost::new();
+        down.ui = false;
+        assert_eq!(call_err(&acts(), &down, DISCOVER_TOOL, json!({ "connection_id": "t1#1" })), UI_DOWN);
+        for x in [&h, &busy, &off, &bad, &down] {
+            assert!(x.asked.lock().unwrap().is_empty() && x.sent.lock().unwrap().is_empty());
+        }
+        // Rechazado por el usuario: no se envía nada ni se fusiona.
+        let no = FakeHost::new();
+        *no.verdict.lock().unwrap() = Verdict { kind: VerdictKind::Rejected, risk: Some("read".into()) };
+        call_err(&acts(), &no, DISCOVER_TOOL, json!({ "connection_id": "t1#1" }));
+        assert!(no.sent.lock().unwrap().is_empty() && queried(&no, "topology_merge") == 0);
+        // Sin la política «Aprobar cada comando» igual se pregunta.
+        let lax = McpConfig { require_approval: false, ..acts() };
+        let h2 = FakeHost::new();
+        call_ok(&lax, &h2, DISCOVER_TOOL, json!({ "connection_id": "t1#1" }));
+        assert_eq!(h2.asked.lock().unwrap().len(), 1);
+    }
+
+    /// Host que corta cada lectura (plazo vencido): sirve para ver qué hace el descubrimiento.
+    struct CutHost(FakeHost);
+
+    impl Host for CutHost {
+        fn saved_sessions(&self) -> Vec<Session> {
+            self.0.saved_sessions()
+        }
+        fn connections(&self) -> Vec<(ConnInfo, Session)> {
+            self.0.connections()
+        }
+        fn history(&self, id: &str, max: usize) -> Option<String> {
+            self.0.history(id, max)
+        }
+        fn busy(&self, id: &str) -> bool {
+            self.0.busy(id)
+        }
+        fn data_dir(&self) -> PathBuf {
+            self.0.data_dir()
+        }
+        fn logs_dir(&self) -> PathBuf {
+            self.0.logs_dir()
+        }
+        fn notes_dir(&self) -> PathBuf {
+            self.0.notes_dir()
+        }
+        fn topology_path(&self) -> PathBuf {
+            self.0.topology_path()
+        }
+        fn query_ui(&self, k: &str, a: Value) -> Option<Value> {
+            self.0.query_ui(k, a)
+        }
+        fn ask(&self, r: &ApprovalReq) -> Verdict {
+            self.0.ask(r)
+        }
+        fn send(&self, id: &str, d: &str, w: Duration) -> Result<String, String> {
+            self.0.send(id, d, w)
+        }
+        fn run(&self, id: &str, c: &str, t: Duration, a: bool) -> Result<RunOutcome, String> {
+            let mut r = self.0.run(id, c, t, a)?;
+            r.error = Some("Tiempo agotado esperando al equipo".into());
+            Ok(r)
+        }
+        fn open_session(&self, s: &str) {
+            self.0.open_session(s)
+        }
+        fn activity(&self, a: &str, b: &str, c: &str, d: bool) {
+            self.0.activity(a, b, c, d)
+        }
+        fn audit(&self, e: &crate::mcp_audit::Event) {
+            self.0.audit(e)
+        }
+    }
+
+    /// Lectura cortada: no se envía nada más y la fusión recibe el resto como cortado (no retira enlaces).
+    /// En un procedimiento, una lectura cortada lo detiene.
+    #[test]
+    fn a_cut_read_stops_discovery_and_procedures() {
+        let h = CutHost(FakeHost::new());
+        let c = acts();
+        let cl = client();
+        let o = call(&Ctx { cfg: &c, client: &cl }, &h, DISCOVER_TOOL, Some(&json!({ "connection_id": "t1#1" }))).unwrap().unwrap();
+        assert_eq!(h.0.sent.lock().unwrap().len(), 1);
+        {
+            let q = h.0.queries.lock().unwrap();
+            let merge = &q.iter().find(|(k, _)| k == "topology_merge").unwrap().1;
+            assert_eq!(merge["results"].as_array().unwrap().iter().map(|r| r["cut"].as_bool().unwrap()).collect::<Vec<_>>(), [true, true]);
+        }
+        assert!(o.structured.unwrap()["partial"].as_str().unwrap().contains("Tiempo agotado"));
+        let o = call(&Ctx { cfg: &c, client: &cl }, &h, LAB_TOOL, Some(&json!({ "connection_id": "t1#1", "name": "estado" }))).unwrap().unwrap();
+        let v = o.structured.unwrap();
+        assert_eq!((v["completed"].as_bool(), v["stoppedAt"].as_u64()), (Some(false), Some(0)));
+        assert_eq!(h.0.sent.lock().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn diff_topology_is_paginated_and_read_only() {
+        let h = FakeHost::new();
+        let v = call_ok(&cfg(), &h, TOPO_DIFF_TOOL, json!({ "limit": 2 })).structured.unwrap();
+        assert_eq!((v["addedNodes"].as_u64(), v["removedNodes"].as_u64(), v["addedLinks"].as_u64(), v["total"].as_u64()), (Some(1), Some(1), Some(1), Some(3)));
+        assert_eq!(v["changes"].as_array().unwrap().len(), 2);
+        assert_eq!(v["nextCursor"], "o2");
+        assert_eq!(v["snapshot"], "antes");
+        let mut off = FakeHost::new();
+        off.topo_off = true;
+        assert!(call_err(&cfg(), &off, TOPO_DIFF_TOOL, json!({})).contains("desactivado"));
+        assert!(h.asked.lock().unwrap().is_empty() && h.sent.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn list_procedures_masks_and_flags_secret_variables() {
+        let h = FakeHost::new();
+        let v = call_ok(&cfg(), &h, LAB_LIST_TOOL, json!({})).structured.unwrap();
+        let list = v["procedures"].as_array().unwrap();
+        let names: Vec<&str> = list.iter().map(|p| p["name"].as_str().unwrap()).collect();
+        assert_eq!(names, ["clave", "estado", "vlan"], "solo notas «Script …» sin protección, en orden");
+        let clave = &list[0];
+        assert_eq!((clave["runnable"].as_bool(), clave["secretVariables"].clone()), (Some(false), json!(["password"])));
+        let vlan = &list[2];
+        assert_eq!(vlan["runnable"], true);
+        assert_eq!(vlan["risk"], "change");
+        assert!(vlan["lines"].as_array().unwrap().iter().all(|l| !l["line"].as_str().unwrap().starts_with('!')));
+        let page1 = call_ok(&cfg(), &h, LAB_LIST_TOOL, json!({ "limit": 1 })).structured.unwrap();
+        assert_eq!(page1["nextCursor"], "o1");
+    }
+
+    fn vlan_args(extra: Value) -> Value {
+        let mut a = json!({ "connection_id": "t1#1", "name": "vlan", "variables": { "vlan": "20", "nombre": "voz" } });
+        if let (Some(m), Some(e)) = (a.as_object_mut(), extra.as_object()) {
+            for (k, v) in e {
+                m.insert(k.clone(), v.clone());
+            }
+        }
+        a
+    }
+
+    #[test]
+    fn run_procedure_approves_the_substituted_block_and_sends_exactly_it() {
+        let h = FakeHost::new();
+        let o = call_ok(&acts(), &h, LAB_TOOL, vlan_args(json!({})));
+        let lines = ["configure terminal", "vlan 20", " name voz", "end", "write memory"];
+        let asked = h.asked.lock().unwrap().clone();
+        assert_eq!(asked, [(LAB_TOOL.to_string(), lines.join("\n"))], "sin comentarios y con los valores ya sustituidos");
+        let sent: Vec<String> = h.sent.lock().unwrap().iter().map(|(_, c)| c.clone()).collect();
+        assert_eq!(sent, lines);
+        assert_eq!(*h.answers.lock().unwrap(), [false, false, false, false, true], "solo el guardado confirma preguntas");
+        let v = o.structured.unwrap();
+        assert_eq!((v["completed"].as_bool(), v["results"].as_array().unwrap().len()), (Some(true), 5));
+        assert_eq!(queried(&h, "lab_done"), 1, "la pestaña queda libre al terminar");
+        assert_eq!(h.audits.lock().unwrap().last().unwrap()["decision"], "aprobado");
+        assert_clean(LAB_TOOL, &v.to_string());
+        // Sin la política «Aprobar cada comando» igual se pregunta.
+        let lax = McpConfig { require_approval: false, ..acts() };
+        let h2 = FakeHost::new();
+        call_ok(&lax, &h2, LAB_TOOL, vlan_args(json!({})));
+        assert_eq!(h2.asked.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn run_procedure_stops_at_the_first_error() {
+        let mut h = FakeHost::new();
+        h.fail_on = Some("vlan 20".into());
+        let v = call_ok(&acts(), &h, LAB_TOOL, vlan_args(json!({}))).structured.unwrap();
+        assert_eq!((v["completed"].as_bool(), v["stoppedAt"].as_u64()), (Some(false), Some(1)));
+        assert_eq!(v["skipped"], json!([" name voz", "end", "write memory"]));
+        assert!(v["results"][1]["stopReason"].as_str().unwrap().contains("Invalid input"));
+        assert_eq!(h.sent.lock().unwrap().len(), 2);
+    }
+
+    /// Un valor de variable no puede agregar líneas, ocultar texto ni traer caracteres de control.
+    #[test]
+    fn run_procedure_rejects_injection_in_variables() {
+        let h = FakeHost::new();
+        let long = "9".repeat(MAX_VAR_VALUE + 1);
+        for bad in ["20\nreload", "20\rreload", "20\r\nreload", "20\treload", "20\u{1b}[2K", "20\u{202E}", "20\u{200B}", "20\u{7f}", "", "  ", long.as_str()] {
+            let e = call_err(&acts(), &h, LAB_TOOL, vlan_args(json!({ "variables": { "vlan": bad, "nombre": "voz" } })));
+            assert!(e.contains("variables.vlan"), "{bad:?}: {e}");
+        }
+        for bad in [json!({ "vla n": "1" }), json!({ "../x": "1" }), json!({ "vlan": 20 }), json!("vlan=20")] {
+            assert!(call_err(&acts(), &h, LAB_TOOL, vlan_args(json!({ "variables": bad }))).contains("ariable"));
+        }
+        assert_eq!(queried(&h, "lab_prepare"), 0);
+        assert!(h.asked.lock().unwrap().is_empty() && h.sent.lock().unwrap().is_empty());
+        // La interfaz devuelve una línea con un retorno oculto: no se pide aprobación ni se envía nada.
+        let mut bad = FakeHost::new();
+        bad.ui_bad_line = true;
+        assert!(call_err(&acts(), &bad, LAB_TOOL, vlan_args(json!({}))).contains("no se envió nada"));
+        assert!(bad.asked.lock().unwrap().is_empty() && bad.sent.lock().unwrap().is_empty());
+        assert_eq!(queried(&bad, "lab_done"), 1);
+    }
+
+    #[test]
+    fn run_procedure_rejections() {
+        let h = FakeHost::new();
+        // Solo lectura, no visible, sin procedimiento, protegido o fuera de la carpeta.
+        assert_eq!(call_err(&acts(), &h, LAB_TOOL, json!({ "connection_id": "t2#1", "name": "estado" })), crate::connection::READ_ONLY);
+        let marked = McpConfig { visibility: Visibility::parse("marked", &["s2".into()]), ..acts() };
+        assert_eq!(call_err(&marked, &h, LAB_TOOL, json!({ "connection_id": "t1#1", "name": "estado" })), NOT_FOUND);
+        for name in ["no-existe", "protegido", "../notes/red", "estado/../../x", "Script estado"] {
+            assert!(call_err(&acts(), &h, LAB_TOOL, json!({ "connection_id": "t1#1", "name": name })).contains("No existe"), "{name}");
+        }
+        // Variables secretas, faltantes o desconocidas: lo rechaza la interfaz.
+        assert!(call_err(&acts(), &h, LAB_TOOL, json!({ "connection_id": "t1#1", "name": "clave", "variables": { "password": "x1" } })).contains("secretas"));
+        assert!(call_err(&acts(), &h, LAB_TOOL, json!({ "connection_id": "t1#1", "name": "vlan", "variables": { "vlan": "20" } })).contains("Falta"));
+        assert!(call_err(&acts(), &h, LAB_TOOL, vlan_args(json!({ "variables": { "vlan": "20", "nombre": "voz", "otra": "x" } }))).contains("desconocida"));
+        assert!(h.asked.lock().unwrap().is_empty() && h.sent.lock().unwrap().is_empty());
+        // Rechazado por el usuario: nada se envía y la pestaña queda libre.
+        let no = FakeHost::new();
+        *no.verdict.lock().unwrap() = Verdict { kind: VerdictKind::Rejected, risk: Some("change".into()) };
+        assert_eq!(call_err(&acts(), &no, LAB_TOOL, vlan_args(json!({}))), "El usuario rechazó la ejecución");
+        assert!(no.sent.lock().unwrap().is_empty());
+        assert_eq!(queried(&no, "lab_done"), 1);
+        assert_eq!(no.audits.lock().unwrap().last().unwrap()["decision"], "rechazado");
+    }
+
+    #[test]
+    fn create_note_writes_only_what_was_approved_and_never_overwrites() {
+        let h = FakeHost::new();
+        let text = "Cambio de ventana del sábado\r\nRevisar Gi1/0/1";
+        call_ok(&acts(), &h, NOTE_CREATE_TOOL, json!({ "name": "Ventana sábado", "content": text }));
+        let asked = h.asked.lock().unwrap().clone();
+        assert_eq!(asked, [(NOTE_CREATE_TOOL.to_string(), "Cambio de ventana del sábado\nRevisar Gi1/0/1".to_string())]);
+        let saved = std::fs::read_to_string(h.notes_dir().join("Ventana sábado.txt")).unwrap();
+        assert_eq!(saved, "Cambio de ventana del sábado\nRevisar Gi1/0/1\n");
+        assert_eq!(queried(&h, "note_saved"), 1);
+        assert_eq!(h.audits.lock().unwrap().last().unwrap()["decision"], "aprobado");
+        // Ya existe (también en otra capitalización, protegida o recién creada): no se pregunta ni se escribe.
+        for name in ["Ventana sábado", "VENTANA SÁBADO", "red", "protegida", "vieja"] {
+            assert!(call_err(&acts(), &h, NOTE_CREATE_TOOL, json!({ "name": name, "content": "x" })).contains("Ya existe"), "{name}");
+        }
+        assert_eq!(std::fs::read_to_string(h.notes_dir().join("red.txt")).unwrap(), "Comunidad: snmp-server community ComunidadSecreta RO\nGi1/0/1 va al core\n");
+        assert_eq!(h.asked.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn note_names_and_texts_from_agents_are_validated() {
+        let h = FakeHost::new();
+        let long_name = "n".repeat(MAX_NOTE_NAME + 1);
+        for name in ["../fuera", "a/b", "a\\b", "C:x", "x*", "x?", "<x>", "a|b", ".oculta", "fin.", "CON", "nul", "Script nuevo", "script otro", "x\u{202E}y", "x\u{200B}", long_name.as_str()] {
+            let e = call_err(&acts(), &h, NOTE_CREATE_TOOL, json!({ "name": name, "content": "texto" }));
+            assert!(e.contains("inválido") || e.contains("reservado") || e.contains("procedimientos") || e.contains("supera"), "{name:?}: {e}");
+            assert!(call_err(&acts(), &h, NOTE_APPEND_TOOL, json!({ "name": name, "text": "texto" })).len() > 5, "{name:?}");
+        }
+        let long_text = "x".repeat(MAX_NOTE_TEXT + 1);
+        for text in ["a\u{1b}[2Kb", "a\u{8}b", "a\u{202E}b", "   ", long_text.as_str()] {
+            assert!(call_err(&acts(), &h, NOTE_CREATE_TOOL, json!({ "name": "nueva", "content": text })).len() > 5, "{text:?}");
+        }
+        assert!(h.asked.lock().unwrap().is_empty());
+        assert!(!h.notes_dir().join("nueva.txt").exists());
+        assert!(!h.dir.join("fuera.txt").exists());
+    }
+
+    #[test]
+    fn append_note_never_touches_protected_notes_or_procedures() {
+        let h = FakeHost::new();
+        call_ok(&acts(), &h, NOTE_APPEND_TOOL, json!({ "name": "red", "text": "Gi1/0/2 va al borde" }));
+        assert_eq!(std::fs::read_to_string(h.notes_dir().join("red.txt")).unwrap(), "Comunidad: snmp-server community ComunidadSecreta RO\nGi1/0/1 va al core\nGi1/0/2 va al borde\n");
+        assert_eq!(h.asked.lock().unwrap()[0], (NOTE_APPEND_TOOL.to_string(), "Gi1/0/2 va al borde".to_string()));
+        for name in ["protegida", "vieja", "no-existe"] {
+            assert!(call_err(&acts(), &h, NOTE_APPEND_TOOL, json!({ "name": name, "text": "x" })).contains("No existe"), "{name}");
+        }
+        assert!(call_err(&acts(), &h, NOTE_APPEND_TOOL, json!({ "name": "Script vlan", "text": "reload" })).contains("procedimientos"));
+        assert_eq!(std::fs::read_to_string(h.notes_dir().join("vieja.txt")).unwrap(), "PROTEGIDO_SECRETO resto de nota protegida");
+        assert_eq!(h.asked.lock().unwrap().len(), 1);
+        // Rechazado o vencido: la nota queda igual. La ventana de consultas nunca escribe notas.
+        for kind in [VerdictKind::Rejected, VerdictKind::TimedOut, VerdictKind::AutoWindow] {
+            let h = FakeHost::new();
+            *h.verdict.lock().unwrap() = Verdict { kind, risk: Some("read".into()) };
+            call_err(&acts(), &h, NOTE_APPEND_TOOL, json!({ "name": "red", "text": "x" }));
+            call_err(&acts(), &h, NOTE_CREATE_TOOL, json!({ "name": "otra", "content": "x" }));
+            assert!(std::fs::read_to_string(h.notes_dir().join("red.txt")).unwrap().ends_with("va al core\n"));
+            assert!(!h.notes_dir().join("otra.txt").exists());
+        }
+        // Sin notas en Ajustes la herramienta no existe.
+        let no_notes = McpConfig { scopes: DataScopes { notes: false, ..DataScopes::default() }, ..acts() };
+        let cl = client();
+        assert!(call(&Ctx { cfg: &no_notes, client: &cl }, &h, NOTE_APPEND_TOOL, Some(&json!({ "name": "red", "text": "x" }))).is_err());
+    }
+
+    /// Las salidas de las herramientas nuevas tampoco filtran secretos sembrados.
+    #[test]
+    fn new_tools_do_not_leak_seeded_secrets() {
+        let h = FakeHost::new();
+        let c = acts();
+        for (name, args) in [
+            (LAB_LIST_TOOL, json!({})),
+            (TOPO_DIFF_TOOL, json!({})),
+            (DISCOVER_TOOL, json!({ "connection_id": "t1#1" })),
+            (LAB_TOOL, json!({ "connection_id": "t1#1", "name": "estado" })),
+        ] {
+            let o = call_ok(&c, &h, name, args);
+            assert_clean(name, &o.text);
+        }
+        assert_clean("auditoría", &Value::Array(h.audits.lock().unwrap().clone()).to_string());
     }
 }

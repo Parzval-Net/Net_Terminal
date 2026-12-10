@@ -829,6 +829,7 @@ fn mcp_configure(
     marked: Option<Vec<String>>,
     scopes: Option<std::collections::HashMap<String, bool>>,
     audit: Option<bool>,
+    actions: Option<bool>,
     app: tauri::AppHandle,
     state: State<'_, AppState>,
 ) -> Result<String, String> {
@@ -838,7 +839,7 @@ fn mcp_configure(
     let scopes = mcp::DataScopes { logs: scope("logs"), backups: scope("backups"), notes: scope("notes") };
     state.mcp.configure(
         app.clone(),
-        mcp::McpConfig { enabled, port, token, require_approval, read_only, visibility, scopes, audit: audit.unwrap_or(false) },
+        mcp::McpConfig { enabled, port, token, require_approval, read_only, visibility, scopes, audit: audit.unwrap_or(false), actions: actions.unwrap_or(false) },
     )
 }
 

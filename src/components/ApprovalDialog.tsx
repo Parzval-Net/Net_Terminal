@@ -3,7 +3,7 @@ import { Bot } from "lucide-react";
 import { useDragResize } from "../lib/useDragResize";
 import { useModal } from "../lib/useModal";
 import { Risk, computeRisk, riskLabel, textRisk } from "../lib/packs";
-import { BATCH_TOOL, WINDOW_MINUTES, canOfferWindowFor, isWindowMinutes, lineRisks } from "../lib/mcpWindow";
+import { BATCH_TOOL, DISCOVER_TOOL, LAB_TOOL, NOTE_TOOLS, WINDOW_MINUTES, canOfferWindowFor, isWindowMinutes, lineRisks } from "../lib/mcpWindow";
 import { useArmed } from "../lib/approvalArm";
 
 const BADGE: Record<Risk, string> = {
@@ -30,7 +30,21 @@ export interface ApprovalRequest {
   client?: string;
   /** Clave de la sesión MCP del agente (vacía si no la envía). */
   client_key?: string;
+  /**
+   * Qué se pide además del texto (acciones de agentes): procedimiento de CLI Lab, descubrimiento o nota.
+   * Lo arma la app, no el agente, salvo el nombre de la nota o del procedimiento (React lo escapa).
+   */
+  subject?: string;
 }
+
+/** Título del diálogo por herramienta. */
+const ACTION: Record<string, string> = {
+  open_session: "abrir la sesión",
+  [LAB_TOOL]: "ejecutar un procedimiento de CLI Lab en",
+  [DISCOVER_TOOL]: "descubrir vecinos en",
+  create_note: "crear una nota",
+  append_note: "agregar texto a una nota",
+};
 
 interface Props {
   request: ApprovalRequest;
@@ -66,14 +80,17 @@ export function ApprovalDialog({ request, pending, windowMinutes = 15, onDecide 
   // Esc y Enter los atiende el manejador de arriba; el hook pone la trampa de foco y devuelve el foco al cerrar.
   const modal = useModal();
   const isOpen = request.tool === "open_session";
-  const action = isOpen ? "abrir la sesión" : "ejecutar en";
-  const risk = useMemo(() => (isOpen ? null : textRisk(request.detail)), [request, isOpen]);
-  const lines = useMemo(() => (isOpen ? [] : lineRisks(request.detail, computeRisk)), [request, isOpen]);
+  // Una nota es texto, no comandos: se muestra tal cual, sin riesgo ni confirmación de corte.
+  const isNote = NOTE_TOOLS.includes(request.tool);
+  const action = ACTION[request.tool] ?? "ejecutar en";
+  const risk = useMemo(() => (isOpen || isNote ? null : textRisk(request.detail)), [request, isOpen, isNote]);
+  const lines = useMemo(() => (isOpen || isNote ? [] : lineRisks(request.detail, computeRisk)), [request, isOpen, isNote]);
   // Lo que puede cortar servicio exige una confirmación extra antes de habilitar "Permitir".
   const [ack, setAck] = useState(false);
   const blocked = risk === "disruptive" && !ack;
   const offer = canOfferWindowFor(request);
-  const batch = request.tool === BATCH_TOOL;
+  const batch = request.tool === BATCH_TOOL || request.tool === LAB_TOOL;
+  const discover = request.tool === DISCOVER_TOOL;
   const [allow, setAllow] = useState(false);
   const [minutes, setMinutes] = useState<number>(isWindowMinutes(windowMinutes) ? windowMinutes : 15);
   const client = (request.client ?? "").trim();
@@ -106,7 +123,17 @@ export function ApprovalDialog({ request, pending, windowMinutes = 15, onDecide 
             Agente: <span className="font-mono text-fg">{client}</span> (nombre declarado)
           </p>
         )}
-        {!isOpen && (
+        {request.subject && (
+          <p className="px-5 mt-2 text-[12px] truncate" title={request.subject}>
+            {request.subject}
+          </p>
+        )}
+        {isNote && (
+          <pre id="approval-detail" className="mx-5 mt-3 px-2.5 py-1.5 rounded-lg bg-hover font-mono text-[12px] max-h-56 overflow-y-auto select-text whitespace-pre-wrap break-all">
+            {request.detail}
+          </pre>
+        )}
+        {!isOpen && !isNote && (
           <div id="approval-detail" className="mx-5 mt-3 py-1.5 rounded-lg bg-hover font-mono text-[12px] max-h-56 overflow-y-auto select-text">
             {lines.map((l, i) => (
               <div key={i} className={`flex items-start gap-2 px-2.5 py-0.5 ${LINE[l.risk]}`}>
@@ -119,7 +146,15 @@ export function ApprovalDialog({ request, pending, windowMinutes = 15, onDecide 
           </div>
         )}
         <p className="px-5 mt-3 text-[11.5px] text-muted">
-          {batch ? `${lines.length} ${lines.length === 1 ? "comando" : "comandos"} en orden, uno por línea; se detiene en el primer error. ` : lines.length > 1 ? `${lines.length} líneas. ` : ""}
+          {batch
+            ? `${lines.length} ${lines.length === 1 ? "comando" : "comandos"} en orden, uno por línea; se detiene en el primer error. `
+            : discover
+              ? `${lines.length} ${lines.length === 1 ? "comando" : "comandos"} de consulta; lo leído se suma a Herramientas › Topología (no borra equipos ni salta a otros). `
+              : isNote
+                ? "Se guarda tal cual en Notas; no reemplaza notas existentes. "
+                : lines.length > 1
+                  ? `${lines.length} líneas. `
+                  : ""}
           Revisa el contenido antes de permitir. Se rechaza solo en 2 minutos.
           {pending > 1 ? ` Hay ${pending - 1} ${pending - 1 === 1 ? "solicitud más" : "solicitudes más"} en espera.` : ""}
         </p>

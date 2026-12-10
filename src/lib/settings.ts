@@ -98,6 +98,11 @@ export interface Settings {
   mcpAudit: boolean;
   /** Duración por defecto de la ventana de consultas (5, 15 o 60 minutos). */
   mcpWindowMin: number;
+  /**
+   * Acciones de agentes fuera de la terminal: descubrir topología, ejecutar procedimientos guardados de
+   * CLI Lab y crear o ampliar notas, siempre con aprobación (apagado por defecto).
+   */
+  mcpActions: boolean;
   modules: Record<ModuleId, boolean>;
   monitors: MonitorTarget[];
   tftpPort: number;
@@ -203,6 +208,7 @@ export const defaultSettings: Settings = {
   mcpScopes: { logs: true, backups: true, notes: true },
   mcpAudit: false,
   mcpWindowMin: 15,
+  mcpActions: false,
   modules: { monitor: true, diag: true, topology: true, subnet: true, perf: true, transfer: true, syslog: true, plugins: true, backup: true, snmp: true, logsearch: true, audit: true },
   monitors: [],
   tftpPort: 69,

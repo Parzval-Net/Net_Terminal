@@ -23,6 +23,8 @@ export const mcpConfigure = (cfg: {
   marked: string[];
   scopes: { logs: boolean; backups: boolean; notes: boolean };
   audit: boolean;
+  /** Acciones de agentes: topología, procedimientos de CLI Lab y notas (con aprobación). */
+  actions: boolean;
 }) => invoke<string>("mcp_configure", cfg);
 
 /**
