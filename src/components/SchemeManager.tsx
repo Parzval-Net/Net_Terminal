@@ -12,6 +12,7 @@ import { useModal } from "../lib/useModal";
 import type { Session } from "../types";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { ThemeCard } from "./SchemeGallery";
+import { SchemeEditor } from "./SchemeEditor";
 
 interface IconAction {
   label: string;
@@ -53,14 +54,11 @@ export function TermThemeGallery({
   appDark,
   sessions,
   onChange,
-  onEdit,
 }: {
   settings: Settings;
   appDark: boolean;
   sessions: Session[];
   onChange: (patch: Partial<Settings>) => void;
-  /** Abre el editor de paleta de un esquema propio. */
-  onEdit?: (id: string) => void;
 }) {
   const autoPreset = presets[appDark ? 0 : 1];
   const custom = s.terminalSchemes;
@@ -68,6 +66,7 @@ export function TermThemeGallery({
   const [importing, setImporting] = useState(false);
   const [renaming, setRenaming] = useState<TermPreset | null>(null);
   const [deleting, setDeleting] = useState<TermPreset | null>(null);
+  const [editing, setEditing] = useState<TermPreset | null>(null);
   const flash = (m: string) => {
     setNotice(m);
     window.setTimeout(() => setNotice(""), 5000);
@@ -134,7 +133,7 @@ export function TermThemeGallery({
                 onSelect={() => onChange({ terminalTheme: p.id })}
                 font={s.fontFamily}
                 actions={[
-                  ...(onEdit ? [{ label: "Editar colores", Icon: Palette, run: () => onEdit(p.id) }] : []),
+                  { label: "Editar colores", Icon: Palette, run: () => setEditing(p) },
                   { label: "Duplicar", Icon: Copy, run: () => duplicate(p) },
                   { label: "Renombrar", Icon: Pencil, run: () => setRenaming(p) },
                   { label: "Exportar como JSON de Windows Terminal", Icon: Download, run: () => void exportScheme(p) },
@@ -160,6 +159,18 @@ export function TermThemeGallery({
             if (add.length) onChange({ terminalSchemes: [...custom, ...add] });
             setImporting(false);
             flash(add.length ? `${plural(add.length, "esquema importado", "esquemas importados")} en Mis esquemas` : "No se importó ningún esquema");
+          }}
+        />
+      )}
+      {editing && (
+        <SchemeEditor
+          scheme={editing}
+          font={s.fontFamily}
+          onCancel={() => setEditing(null)}
+          onSave={(next) => {
+            onChange({ terminalSchemes: custom.map((x) => (x.id === next.id ? next : x)) });
+            setEditing(null);
+            flash(`Se guardaron los colores de «${next.name}»`);
           }}
         />
       )}

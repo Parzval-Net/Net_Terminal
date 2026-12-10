@@ -2163,6 +2163,16 @@ Object.assign(scenes, {
   },
   // Igual, con el esquema propio elegido como tema de terminal.
   "new-schemes-use": async () => { await scenes["new-schemes"](); },
+  // Editor de paleta de «Oceano de prueba» con un azul poco legible (para ver el aviso de contraste).
+  "new-schemeedit": async () => {
+    await open("core-sw01"); await click("Ajustes"); await wait(300);
+    document.querySelector('[aria-label="Editar colores: Oceano de prueba"]')?.click();
+    await wait(400);
+    const hex = document.querySelector('input[aria-label="Hexadecimal: Azul"]');
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(hex, "#1a3a6a");
+    hex.dispatchEvent(new Event("input", { bubbles: true }));
+    await wait(400);
+  },
   // Diálogo de importación con un esquema Xresources pegado.
   "new-schemeimport": async () => {
     await open("core-sw01"); await click("Ajustes"); await wait(300);

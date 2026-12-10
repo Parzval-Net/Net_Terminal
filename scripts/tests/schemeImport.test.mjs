@@ -294,4 +294,38 @@ const throwsImport = (text, re, label) => assert.throws(() => I.importSchemes(te
   assert.equal(T.resolvePreset("mi-esquema", true, custom), custom[0], "objeto estable");
 }
 
+// ---------- Editor de paleta: contraste contra el fondo ----------
+{
+  const E = await import("../../src/lib/schemeEdit.ts");
+  const H = await import("../../src/lib/hlPalette.ts");
+  const th = K.completeTheme({ background: "#101820", foreground: "#d5dbe3", red: "#e5707a", blue: "#1a2a40", selectionBackground: "#6fa3e880" }, true);
+  assert.equal(E.ratioFor("background", th), null, "el fondo no lleva razón");
+  assert.equal(E.ratioFor("red", th), H.contrast("#e5707a", "#101820"));
+  assert.ok(E.ratioFor("foreground", th) > 10);
+  // La selección compara el texto con la selección ya mezclada con el fondo (alfa).
+  const mixed = E.over("#6fa3e880", "#101820");
+  assert.match(mixed, /^#[0-9a-f]{6}$/);
+  assert.equal(E.ratioFor("selectionBackground", th), H.contrast(th.foreground, mixed));
+  // Los que quedan bajo 4,5:1 (azul oscuro sobre fondo oscuro) se marcan; los legibles no.
+  const low = E.belowMin(th);
+  assert.ok(low.includes("blue"), "azul oscuro sobre fondo oscuro");
+  assert.ok(!low.includes("red") && !low.includes("foreground"));
+  assert.ok(E.belowMin(th, 1).length === 0, "con mínimo 1 no se marca nada");
+  assert.equal(E.ratioText(4.4999), "4,4:1", "se trunca: 4,49 no se muestra como 4,5");
+  assert.equal(E.ratioText(21), "21,0:1");
+  // Los presets incluidos con contraste AA no marcan ANSI de color (solo el negro y el gris, que son de fondo).
+  const pr = T.presets.find((x) => x.id === "produccion");
+  const lowPr = E.belowMin(K.completeTheme(Object.fromEntries(K.COLOR_KEYS.map((k) => [k, K.toHex(pr.theme[k])])), true));
+  assert.deepEqual(lowPr, ["black"], "Producción: solo el negro (se usa como fondo de color) queda bajo 4,5:1");
+  // Campo hexadecimal: acepta #rgb y sin #, rechaza lo demás.
+  assert.equal(E.parseHexInput("ABC"), "#aabbcc");
+  assert.equal(E.parseHexInput(" #E5707A "), "#e5707a");
+  assert.equal(E.parseHexInput("e5707a80"), "#e5707a80");
+  for (const bad of ["", "#12", "#12345", "rojo", "#gggggg", "rgb(1,2,3)", "#1234567890"]) assert.equal(E.parseHexInput(bad), null, bad);
+  // El selector de color conserva el alfa.
+  assert.equal(E.withAlphaOf("#112233", "#6fa3e880"), "#11223380");
+  assert.equal(E.withAlphaOf("#112233", "#6fa3e8"), "#112233");
+  assert.equal(E.withAlphaOf("basura", "#6fa3e8"), "#6fa3e8");
+}
+
 console.log("schemeImport: OK");
