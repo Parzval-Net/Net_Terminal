@@ -627,6 +627,8 @@ export const TerminalView = memo(function TerminalView({ id, session, active, vi
         }
         // Un cambio de tamaño mientras conectaba no llegó (la conexión aún no existía): se reenvía.
         if (term.cols !== cols || term.rows !== rows) invoke("resize", { id: connId, cols: term.cols, rows: term.rows }).catch(() => {});
+        // Control de flujo: el backend solo pausa la lectura de la conexión que se ve.
+        if (!activeRef.current || document.hidden) invoke("flow_visible", { id: connId, visible: false }).catch(() => {});
         if (statusRef.current === "connecting") {
           setStatus("connected");
           connectedAt = Date.now();
@@ -1451,6 +1453,18 @@ export const TerminalView = memo(function TerminalView({ id, session, active, vi
     });
     return () => cancelAnimationFrame(frame);
   }, [active]);
+  // Control de flujo (src-tauri/src/connection.rs, `Flow`): el backend solo pausa la lectura de la
+  // conexión que se ve. Con la pestaña detrás de otra o la ventana oculta o minimizada lee al ritmo del
+  // equipo, para que el log, las alertas, los scripts y MCP no queden al ritmo de un webview oculto.
+  useEffect(() => {
+    const send = () => {
+      const conn = connIdRef.current;
+      if (conn) invoke("flow_visible", { id: conn, visible: visible && !document.hidden }).catch(() => {});
+    };
+    send();
+    document.addEventListener("visibilitychange", send);
+    return () => document.removeEventListener("visibilitychange", send);
+  }, [visible]);
   // Un diálogo de la pestaña no sobrevive a que deje de verse (cambio de pestaña con el teclado): su trampa de foco
   // quedaría activa sin que se vea. Un pegado pendiente se cancela: no se escribe nada.
   useEffect(() => {

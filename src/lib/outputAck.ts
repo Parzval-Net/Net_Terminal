@@ -1,6 +1,6 @@
 // Control de flujo de la salida (guía «Flow Control» de xterm.js, variante con confirmaciones).
-// El backend deja de leer la conexión cuando la interfaz tiene más de 2 MB sin procesar
-// (src-tauri/src/connection.rs, `Flow`). La terminal confirma los bytes que xterm ya procesó
+// Con la conexión a la vista, el backend deja de leerla cuando la interfaz tiene más de 2 MB sin
+// procesar (src-tauri/src/connection.rs, `Flow`; oculta, no pausa: ver `flow_visible` en TerminalView). La terminal confirma los bytes que xterm ya procesó
 // (callback de `term.write`), contados como llegaron por el canal: el resaltado puede cambiar el
 // largo del texto, pero lo que se confirma son los bytes originales. Se confirma en lotes para no
 // generar una llamada por fragmento; lo que queda bajo el lote (menos de 256 KB) nunca alcanza

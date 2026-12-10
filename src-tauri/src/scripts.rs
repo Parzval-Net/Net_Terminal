@@ -267,11 +267,18 @@ pub struct Target {
     pub conn: String,
     pub info: Value,
     io: Mutex<Io>,
+    /// Mientras corre el script, la lectura de la sesión no se pausa por la interfaz.
+    _hold: Option<crate::connection::TapHold>,
 }
 
 impl Target {
     pub fn new(name: String, conn: String, info: Value, rx: Receiver<String>) -> Self {
-        Target { name, conn, info, io: Mutex::new(Io { rx, pending: String::new(), line: LineState::default() }) }
+        Target { name, conn, info, io: Mutex::new(Io { rx, pending: String::new(), line: LineState::default() }), _hold: None }
+    }
+
+    fn holding(mut self, hold: crate::connection::TapHold) -> Self {
+        self._hold = Some(hold);
+        self
     }
 }
 
@@ -1199,7 +1206,8 @@ impl ScriptRunner {
                 }
                 let platform = t.platform.clone().or(s.platform.clone());
                 let info = json!({"name": name, "type": s.session_type, "host": s.host, "port": s.port, "platform": platform});
-                targets.push(Target::new(name, t.conn.clone(), info, rx));
+                let (rx, hold) = rx.split();
+                targets.push(Target::new(name, t.conn.clone(), info, rx).holding(hold));
             }
         }
 
