@@ -18,8 +18,8 @@ import { allFolders } from "../lib/folders";
 import { readText } from "@tauri-apps/plugin-clipboard-manager";
 import { Settings, UpdateInfo, defaultSettings } from "../lib/settings";
 import { Session } from "../types";
-import { MIN_CONTRAST_VALUES, presets } from "../lib/theme";
-import { ThemeCard } from "./SchemeGallery";
+import { MIN_CONTRAST_VALUES } from "../lib/theme";
+import { TermThemeGallery } from "./SchemeManager";
 import { zoomLabel } from "../lib/platform";
 import { GHOST_COLORS, GHOST_STYLES, type GhostColor, type GhostStyle, LIST_KEYS, type ListKey, TIP_TIMES, clearUsage } from "../lib/suggest";
 
@@ -181,8 +181,6 @@ export function SettingsModal({
     invoke<string>("data_dir").then(setDataDir).catch(() => {});
   }, []);
 
-  const autoPreset = presets[appDark ? 0 : 1];
-
   return (
     <div {...modal.overlay} className="fixed inset-0 z-50 grid place-items-center bg-black/25 p-4" onMouseDown={onClose}>
       <div
@@ -299,27 +297,7 @@ export function SettingsModal({
                   <Switch checked={s.floatingSidebar} onChange={(v) => onChange({ floatingSidebar: v })} />
                 </Item>
 
-                <div role="group" aria-labelledby="term-theme-label">
-                  <div id="term-theme-label" className="mb-2 text-[12px] font-medium text-muted">Tema de terminal</div>
-                  <div className="grid grid-cols-3 gap-2">
-                    <ThemeCard
-                      preset={{ ...autoPreset, name: "Automático" }}
-                      hint="Sigue la interfaz"
-                      selected={s.terminalTheme === "auto"}
-                      onClick={() => onChange({ terminalTheme: "auto" })}
-                      font={s.fontFamily}
-                    />
-                    {presets.map((p) => (
-                      <ThemeCard
-                        key={p.id}
-                        preset={p}
-                        selected={s.terminalTheme === p.id}
-                        onClick={() => onChange({ terminalTheme: p.id })}
-                        font={s.fontFamily}
-                      />
-                    ))}
-                  </div>
-                </div>
+                <TermThemeGallery settings={s} appDark={appDark} sessions={sessions} onChange={onChange} />
 
                 <Item
                   label="Contraste mínimo del texto"

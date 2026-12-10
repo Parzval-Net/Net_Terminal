@@ -168,7 +168,9 @@ function Workspace({
 }) {
   const systemDark = useSystemDark();
   const dark = settings.appTheme === "system" ? systemDark : settings.appTheme === "dark";
-  const preset = resolvePreset(settings.terminalTheme, dark);
+  const preset = resolvePreset(settings.terminalTheme, dark, settings.terminalSchemes);
+  /** Esquemas que se pueden elegir: los incluidos y los propios. */
+  const allPresets = useMemo(() => [...presets, ...settings.terminalSchemes], [settings.terminalSchemes]);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsSection, setSettingsSection] = useState<Section | undefined>();
   const [macroEdit, setMacroEdit] = useState<Macro | null | undefined>(undefined);
@@ -514,7 +516,7 @@ function Workspace({
   );
   const activeTab = tabs.find((t) => t.id === activeId);
   // La pestaña activa se funde con su terminal: toma los colores del esquema de su sesión, si lo fija.
-  const activePreset = sessionPreset(activeTab?.session.term_theme, preset);
+  const activePreset = sessionPreset(activeTab?.session.term_theme, preset, settings.terminalSchemes);
   useEffect(() => {
     const root = document.documentElement;
     root.style.setProperty("--term-bg", String(activePreset.theme.background));
@@ -1547,7 +1549,7 @@ function Workspace({
               rect={pane >= 0 ? paneRect(split!.layout, pane) : undefined}
               onFocusPane={setActiveId}
               settings={settings}
-              theme={sessionPreset(t.session.term_theme, preset).theme}
+              theme={sessionPreset(t.session.term_theme, preset, settings.terminalSchemes).theme}
               onStatus={onStatus}
               onLog={onLog}
               logPath={states[t.id]?.logPath ?? null}
@@ -1691,7 +1693,7 @@ function Workspace({
           title={modal.tabId ? "Guardar como sesión" : undefined}
           defaultFolder={modal.folder}
           folders={folders}
-          termPresets={presets}
+          termPresets={allPresets}
           termFallback={preset}
           font={settings.fontFamily}
           onClose={() => setModal(null)}

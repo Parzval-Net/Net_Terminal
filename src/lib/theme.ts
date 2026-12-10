@@ -226,18 +226,18 @@ export const presets: TermPreset[] = [
 export const MIN_CONTRAST_VALUES = [1, 3, 4.5, 7] as const;
 
 /** "auto" sigue el modo de la interfaz. */
-export function resolvePreset(id: string, appDark: boolean): TermPreset {
+export function resolvePreset(id: string, appDark: boolean, custom: readonly TermPreset[] = []): TermPreset {
   if (id === "auto") return presets[appDark ? 0 : 1];
-  return presets.find((p) => p.id === id) ?? presets[appDark ? 0 : 1];
+  return presets.find((p) => p.id === id) ?? custom.find((p) => p.id === id) ?? presets[appDark ? 0 : 1];
 }
 
 /**
  * Esquema de la terminal de una sesión: el suyo si `termTheme` es el id de un esquema que existe; si no
  * (sin valor, borrado o desconocido), el global. Devuelve siempre un objeto estable (los de `presets`).
  */
-export function sessionPreset(termTheme: string | undefined, fallback: TermPreset): TermPreset {
+export function sessionPreset(termTheme: string | undefined, fallback: TermPreset, custom: readonly TermPreset[] = []): TermPreset {
   if (!termTheme) return fallback;
-  return presets.find((p) => p.id === termTheme) ?? fallback;
+  return presets.find((p) => p.id === termTheme) ?? custom.find((p) => p.id === termTheme) ?? fallback;
 }
 
 /** Sigue el modo claro/oscuro del sistema operativo. */

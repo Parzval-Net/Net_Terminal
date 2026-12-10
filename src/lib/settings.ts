@@ -6,6 +6,8 @@ import type { MonitorTarget } from "./monitors";
 import type { DeviceInfoMap } from "./lifecycle";
 import type { TopoSnapshot, TopoSources, Topology } from "./topology";
 import type { SnmpProfile } from "./snmp";
+import type { TermPreset } from "./theme";
+import { validSchemes } from "./termSchemes";
 import { type GhostColor, type GhostStyle, type ListKey, SUGGEST_DEFAULT, migrateSuggest } from "./suggest";
 
 export type ModuleId = "monitor" | "diag" | "topology" | "subnet" | "perf" | "transfer" | "syslog" | "plugins" | "backup" | "snmp" | "logsearch" | "audit";
@@ -37,6 +39,8 @@ export interface Settings {
   terminalTheme: string;
   /** Razón de contraste mínima que xterm exige entre texto y fondo (1 = desactivado; ver MIN_CONTRAST_VALUES en theme.ts). */
   terminalMinContrast: number;
+  /** Esquemas de color propios de la terminal (máx. 50; ver lib/termSchemes.ts). Se elige uno con `terminalTheme` por su id. */
+  terminalSchemes: TermPreset[];
   fontFamily: string;
   fontSize: number;
   lineHeight: number;
@@ -166,6 +170,7 @@ export const defaultSettings: Settings = {
   tabLayout: "horizontal",
   terminalTheme: "auto",
   terminalMinContrast: 1,
+  terminalSchemes: [],
   fontFamily: "",
   fontSize: 13,
   lineHeight: 1.15,
@@ -280,6 +285,8 @@ export function mergeSettings(loaded: unknown): Settings {
         return s && topo && typeof s.id === "string" && typeof s.name === "string" ? [{ ...s, topo, ts: Number(s.ts) || 0 }] : [];
       })
     : [];
+  // Esquemas propios: solo colores hexadecimales y claves conocidas (settings.json puede venir editado a mano).
+  out.terminalSchemes = validSchemes(out.terminalSchemes);
   // Reglas propias duplicadas (un esquema copiado dos veces): se conserva la primera de cada una.
   out.customRules = Array.isArray(out.customRules) ? uniqueRules((out.customRules as unknown[]).filter((r): r is HlRule => isObj(r) && typeof r.pattern === "string")) : [];
   out.deviceInfo = Object.fromEntries(

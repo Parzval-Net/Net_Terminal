@@ -14,6 +14,7 @@ import { type AlertRule, alertError } from "./alerts";
 import { masterStrength } from "./credentials";
 import { joinPath, normPath } from "./folders";
 import { MIN_CONTRAST_VALUES } from "./theme";
+import { MAX_SCHEMES, validSchemes } from "./termSchemes";
 
 /** Palabra que se escribe para aceptar que el archivo lleve contraseñas (la misma que exige Rust). */
 export const CONFIRM_WORD = "EXPORTAR";
@@ -113,6 +114,7 @@ export const SETTINGS_POLICY: { [K in keyof Settings]: SettingPolicy } = {
   appTheme: oneOf(["system", "light", "dark"]),
   tabLayout: oneOf(["horizontal", "vertical"]),
   terminalTheme: text(/^[\w.-]{1,64}$/, 64, "id de tema"),
+  terminalSchemes: { kind: "check", ok: Array.isArray, rule: `hasta ${MAX_SCHEMES} esquemas, solo colores #rrggbb o #rrggbbaa (validScheme)` },
   terminalMinContrast: { kind: "check", ok: (v) => typeof v === "number" && (MIN_CONTRAST_VALUES as readonly number[]).includes(v), rule: MIN_CONTRAST_VALUES.join(" | ") },
   fontFamily: text(/^[\p{L}\p{N} ,'"._-]*$/u, 120, "nombre de fuente sin símbolos"),
   fontSize: intIn(9, 28),
@@ -285,6 +287,7 @@ const LABELS: Record<string, string> = {
   tabLayout: "Disposición de pestañas",
   terminalTheme: "Tema de la terminal",
   terminalMinContrast: "Contraste mínimo de la terminal",
+  terminalSchemes: "Esquemas de color propios",
   fontFamily: "Fuente",
   fontSize: "Tamaño de fuente",
   lineHeight: "Interlineado",
@@ -349,11 +352,11 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 const sameType = (v: unknown, d: unknown) => v !== null && typeof v === typeof d && Array.isArray(v) === Array.isArray(d);
 
 /** Listas que se combinan por `id` (las del archivo reemplazan a las del mismo id) en vez de reemplazarse. */
-const BY_ID = new Set(["snmpProfiles", "alertRules"]);
+const BY_ID = new Set(["snmpProfiles", "alertRules", "terminalSchemes"]);
 
-function mergeById<T extends { id: string }>(cur: T[], incoming: T[]): T[] {
+function mergeById<T extends { id: string }>(cur: T[], incoming: T[], max = Infinity): T[] {
   const ids = new Set(incoming.map((x) => x.id));
-  return [...cur.filter((x) => !ids.has(x.id)), ...incoming];
+  return [...cur.filter((x) => !ids.has(x.id)), ...incoming].slice(0, max);
 }
 
 /** Un valor de ajuste del archivo, ya validado para esta clave; undefined si no se aplica. */
@@ -371,6 +374,7 @@ function cleanValue(k: string, v: unknown, current?: Settings): unknown {
   if (policy.kind === "check" && !policy.ok(v)) return undefined;
   if (k === "alertRules")
     return (v as unknown[]).filter((r): r is AlertRule => isObj(r) && typeof r.id === "string" && typeof r.pattern === "string" && !alertError(r as unknown as AlertRule));
+  if (k === "terminalSchemes") return validSchemes(v);
   if (k === "snmpProfiles")
     return (v as unknown[]).filter((p) => isObj(p) && typeof p.id === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(p.id) && typeof p.host === "string");
   return v;
@@ -387,7 +391,7 @@ export function settingsChanges(current: Settings, imported: Record<string, unkn
   for (const [k, v] of Object.entries(imported)) {
     const val = cleanValue(k, v, current);
     if (val === undefined) continue;
-    const next = BY_ID.has(k) ? mergeById(cur[k] as { id: string }[], val as { id: string }[]) : val;
+    const next = BY_ID.has(k) ? mergeById(cur[k] as { id: string }[], val as { id: string }[], k === "terminalSchemes" ? MAX_SCHEMES : Infinity) : val;
     if (!same(cur[k], next)) out.push({ key: k, label: settingLabel(k) });
   }
   return out.sort((a, b) => a.label.localeCompare(b.label));
@@ -548,7 +552,7 @@ export function settingsPatch(current: Settings, p: BundlePreview, choice: Apply
     for (const [k, v] of Object.entries(p.settings)) {
       const val = cleanValue(k, v, current);
       if (val === undefined) continue;
-      const next = BY_ID.has(k) ? mergeById(cur[k] as { id: string }[], val as { id: string }[]) : val;
+      const next = BY_ID.has(k) ? mergeById(cur[k] as { id: string }[], val as { id: string }[], k === "terminalSchemes" ? MAX_SCHEMES : Infinity) : val;
       if (!same(cur[k], next)) out[k] = next;
     }
   }
