@@ -509,12 +509,18 @@ enum Outgoing {
 fn spawn_writer(mut out: Box<dyn Write + Send>, telnet_encode: bool) -> Sender<Outgoing> {
     let (tx, rx) = std::sync::mpsc::channel::<Outgoing>();
     thread::spawn(move || {
+        let mut enc = telnet::Encoder::default();
         for msg in rx {
             let mut send = |buf: &[u8]| out.write_all(buf).and_then(|_| out.flush());
             let res = match msg {
-                Outgoing::Secret(d) if telnet_encode => send(&Zeroizing::new(telnet::encode_input(&d))),
+                Outgoing::Secret(d) if telnet_encode => send(&Zeroizing::new(enc.encode(&d))),
                 Outgoing::Secret(d) => send(&d),
-                Outgoing::Data(d) if telnet_encode => send(&telnet::encode_input(&d)),
+                Outgoing::Data(d) if telnet_encode => send(&enc.encode(&d)),
+                // Un comando Telnet tras un CR: primero el NUL que quedó pendiente.
+                Outgoing::Raw(d) if telnet_encode => match enc.take_pending() {
+                    Some(nul) => send(&[nul]).and_then(|_| send(&d)),
+                    None => send(&d),
+                },
                 Outgoing::Data(d) | Outgoing::Raw(d) => send(&d),
             };
             if res.is_err() {
