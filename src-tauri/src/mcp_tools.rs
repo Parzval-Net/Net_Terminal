@@ -1595,7 +1595,7 @@ fn lab_values(a: &Args) -> Result<Map<String, Value>, String> {
         if s.trim().is_empty() {
             return Err(format!("`variables.{k}` está vacía"));
         }
-        if s.chars().any(|c| c.is_control() || crate::mcp::invisible_char(c)) {
+        if s.chars().any(crate::mcp::hidden_char) {
             return Err(format!("`variables.{k}` debe ser de una sola línea, sin caracteres de control ni invisibles"));
         }
         out.insert(k.clone(), Value::String(s.to_string()));
@@ -1718,7 +1718,7 @@ fn run_procedure(ctx: &Ctx, host: &dyn Host, a: &Args) -> Result<Out, String> {
 /// quitaría, así la ruta es exactamente `<nombre>.txt`), visible, dentro del tope, no reservado en
 /// Windows y que no sea un procedimiento de CLI Lab.
 fn agent_note_name(name: &str) -> Result<(), String> {
-    if !plain_note_name(name) || name.chars().any(crate::mcp::invisible_char) || name.chars().count() > MAX_NOTE_NAME {
+    if !plain_note_name(name) || name.chars().any(crate::mcp::hidden_char) || name.chars().count() > MAX_NOTE_NAME {
         return Err("Nombre de nota inválido: sin rutas, sin / \\ : * ? \" < > | ni caracteres de control o invisibles, y sin puntos ni espacios al inicio o al final".into());
     }
     if crate::servers::reserved_device_name(name) {
@@ -3257,7 +3257,7 @@ mod tests {
     fn run_procedure_rejects_injection_in_variables() {
         let h = FakeHost::new();
         let long = "9".repeat(MAX_VAR_VALUE + 1);
-        for bad in ["20\nreload", "20\rreload", "20\r\nreload", "20\treload", "20\u{1b}[2K", "20\u{202E}", "20\u{200B}", "20\u{7f}", "", "  ", long.as_str()] {
+        for bad in ["20\nreload", "20\rreload", "20\r\nreload", "20\treload", "20\u{1b}[2K", "20\u{202E}", "20\u{200B}", "20\u{7f}", "", "  ", long.as_str(), "20\u{061C}", "20\u{2060}", "20\u{2064}", "2\u{00AD}0", "20\u{180E}", "20\u{FE0F}", "20\u{E0041}", "20\u{E0100}", "20\u{2028}", "20\u{E000}"] {
             let e = call_err(&acts(), &h, LAB_TOOL, vlan_args(json!({ "variables": { "vlan": bad, "nombre": "voz" } })));
             assert!(e.contains("variables.vlan"), "{bad:?}: {e}");
         }
@@ -3321,7 +3321,7 @@ mod tests {
     fn note_names_and_texts_from_agents_are_validated() {
         let h = FakeHost::new();
         let long_name = "n".repeat(MAX_NOTE_NAME + 1);
-        for name in ["../fuera", "a/b", "a\\b", "C:x", "x*", "x?", "<x>", "a|b", ".oculta", "fin.", "CON", "nul", "Script nuevo", "script otro", "x\u{202E}y", "x\u{200B}", long_name.as_str()] {
+        for name in ["../fuera", "a/b", "a\\b", "C:x", "x*", "x?", "<x>", "a|b", ".oculta", "fin.", "CON", "nul", "Script nuevo", "script otro", "x\u{202E}y", "x\u{200B}", long_name.as_str(), "a\u{061C}b", "a\u{2060}b", "a\u{00AD}b", "a\u{180E}b", "a\u{FE0F}", "a\u{E0041}", "a\u{2029}b", "a\u{F8FF}"] {
             let e = call_err(&acts(), &h, NOTE_CREATE_TOOL, json!({ "name": name, "content": "texto" }));
             assert!(e.contains("inválido") || e.contains("reservado") || e.contains("procedimientos") || e.contains("supera"), "{name:?}: {e}");
             assert!(call_err(&acts(), &h, NOTE_APPEND_TOOL, json!({ "name": name, "text": "texto" })).len() > 5, "{name:?}");

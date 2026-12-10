@@ -19,6 +19,7 @@ import { isBroadcastRunning } from "./broadcast";
 import { computeRisk, type Risk } from "./packs";
 import { fillTemplate, templateVars } from "./templateFill";
 import { isSecretVar } from "./templateSecrets";
+import { hasHidden } from "./hiddenChars";
 import type { Settings } from "./settings";
 import type { Tab } from "../types";
 
@@ -172,7 +173,7 @@ export function labPrepare(ctx: ActionsCtx, args: Record<string, unknown>) {
   for (const [k, v] of Object.entries(raw)) {
     if (!vars.includes(k)) return { error: `Variable desconocida en el procedimiento: ${k.slice(0, 64)}` };
     // Una línea por valor: el backend ya lo validó; aquí se repite por si acaso (un salto agregaría una línea).
-    if (typeof v !== "string" || /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/.test(v)) return { error: `Valor inválido para ${k.slice(0, 64)}: una sola línea, sin caracteres de control` };
+    if (typeof v !== "string" || hasHidden(v)) return { error: `Valor inválido para ${k.slice(0, 64)}: una sola línea, sin caracteres de control` };
     values[k] = str(v, 256);
   }
   const missing = vars.filter((v) => !values[v]?.trim());

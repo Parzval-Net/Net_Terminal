@@ -12,6 +12,7 @@
  * Lógica pura, sin React: la prueban scripts/tests/mcpWindow.test.mjs.
  */
 import type { Risk } from "./packs";
+import { HIDDEN } from "./hiddenChars";
 
 /** Duraciones que ofrece la interfaz (minutos). */
 export const WINDOW_MINUTES = [5, 15, 60] as const;
@@ -108,7 +109,7 @@ export function autoApprove(
   const cmd = req.detail;
   if (typeof cmd !== "string" || !cmd.trim()) return { auto: false, reason: "vacío" };
   if (cmd.includes("\n") || cmd.includes("\r")) return { auto: false, reason: "varias líneas" };
-  if (CONTROL.test(cmd)) return { auto: false, reason: "caracteres de control" };
+  if (CONTROL.test(cmd) || HIDDEN.test(cmd)) return { auto: false, reason: "caracteres de control" };
   if ([...cmd].length > AUTO_MAX_CHARS) return { auto: false, reason: "largo" };
   const r = engine.risk(cmd);
   if (r !== "read") return { auto: false, reason: r };
