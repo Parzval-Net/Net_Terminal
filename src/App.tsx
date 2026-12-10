@@ -58,8 +58,10 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { ConnStatus, Session, Tab, TabState, historyKey, sessionTarget, tabTitle } from "./types";
 import { matchConnect, parseQuick, quickTarget } from "./lib/quickTarget";
-import { closeAllLabel, focusLabel, highlightLabel, historyLabel, isMac, localOsVendor, markHereLabel, modLabel, nextMarkLabel, prevMarkLabel } from "./lib/platform";
-import { presets, resolvePreset, useSystemDark } from "./lib/theme";
+import { closeAllLabel, focusLabel, highlightLabel, historyLabel, isMac, localOsVendor, markHereLabel, modLabel, nextMarkLabel, prevMarkLabel, zoomInLabel, zoomOutLabel, zoomResetLabel } from "./lib/platform";
+import { presets, resolvePreset, sessionPreset, useSystemDark } from "./lib/theme";
+import { ZOOM_DEFAULT, clampZoom } from "./lib/wheelZoom";
+import { ShortcutSheet } from "./components/ShortcutSheet";
 import { DataNotices, Settings, logOptions, useSettings } from "./lib/settings";
 import { useAlerts } from "./lib/alerts";
 import { useUpdater } from "./lib/useUpdater";
@@ -168,7 +170,9 @@ function Workspace({
 }) {
   const systemDark = useSystemDark();
   const dark = settings.appTheme === "system" ? systemDark : settings.appTheme === "dark";
-  const preset = resolvePreset(settings.terminalTheme, dark);
+  const preset = resolvePreset(settings.terminalTheme, dark, settings.terminalSchemes, { light: settings.terminalThemeLight, dark: settings.terminalThemeDark });
+  /** Esquemas que se pueden elegir: los incluidos y los propios. */
+  const allPresets = useMemo(() => [...presets, ...settings.terminalSchemes], [settings.terminalSchemes]);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsSection, setSettingsSection] = useState<Section | undefined>();
   const [macroEdit, setMacroEdit] = useState<Macro | null | undefined>(undefined);
@@ -216,6 +220,7 @@ function Workspace({
   /** `tabId`: la pestaña de conexión rápida que pasa a usar la sesión guardada. */
   const [modal, setModal] = useState<{ session?: Session; folder?: string; tabId?: string } | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [perfMeter, setPerfMeter] = useState(false);
   const [quickOpen, setQuickOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
@@ -252,9 +257,7 @@ function Workspace({
   useEffect(() => {
     const root = document.documentElement;
     root.dataset.theme = dark ? "dark" : "light";
-    root.style.setProperty("--term-bg", String(preset.theme.background));
-    root.style.setProperty("--term-fg", String(preset.theme.foreground));
-  }, [dark, preset]);
+  }, [dark]);
 
   useEffect(() => {
     const un = listen("open-settings", () => setSettingsOpen(true));
@@ -530,6 +533,13 @@ function Workspace({
     [],
   );
   const activeTab = tabs.find((t) => t.id === activeId);
+  // La pestaña activa se funde con su terminal: toma los colores del esquema de su sesión, si lo fija.
+  const activePreset = sessionPreset(activeTab?.session.term_theme, preset, settings.terminalSchemes);
+  useEffect(() => {
+    const root = document.documentElement;
+    root.style.setProperty("--term-bg", String(activePreset.theme.background));
+    root.style.setProperty("--term-fg", String(activePreset.theme.foreground));
+  }, [activePreset]);
   const activeCtrl = () => (activeId ? controllers.current.get(activeId) : undefined);
   const activeConnected = !!activeTab && states[activeTab.id]?.status === "connected";
 
@@ -1012,6 +1022,13 @@ function Workspace({
       // "Guardar como sesión…": la pestaña abierta pasa a ser la sesión guardada (sin reconectar).
       const tabId = modal?.tabId;
       if (tabId) setTabs((ts) => ts.map((t) => (t.id === tabId ? { ...t, session: saved } : t)));
+      // El esquema de color se ve al instante en las pestañas abiertas de esta sesión (sin reconectar).
+      else
+        setTabs((ts) =>
+          ts.some((t) => t.session.id === saved.id && t.session.term_theme !== saved.term_theme)
+            ? ts.map((t) => (t.session.id === saved.id ? { ...t, session: { ...t.session, term_theme: saved.term_theme } } : t))
+            : ts,
+        );
       setModal(null);
       if (connect && !tabId) openTab(saved);
     } catch (err) {
@@ -1268,6 +1285,7 @@ function Workspace({
     },
     openMarks: (id: string | undefined = activeId ?? undefined) => id && controllers.current.get(id)?.openMarks(),
     setAutoMark: (autoMarkCommands: boolean) => update({ autoMarkCommands }),
+    zoomFont: (dir: 1 | -1) => update((s) => ({ fontSize: clampZoom(s.fontSize, dir) })),
     toggleReadOnly: (id: string | undefined = activeId ?? undefined) => {
       const t = tabs.find((x) => x.id === id);
       if (!t) return;
@@ -1574,7 +1592,7 @@ function Workspace({
               rect={pane >= 0 ? paneRect(split!.layout, pane) : undefined}
               onFocusPane={setActiveId}
               settings={settings}
-              theme={preset.theme}
+              theme={sessionPreset(t.session.term_theme, preset, settings.terminalSchemes).theme}
               onStatus={onStatus}
               onLog={onLog}
               logPath={states[t.id]?.logPath ?? null}
@@ -1586,6 +1604,7 @@ function Workspace({
               catalog={catalog}
               readOnly={t.readOnly}
               onAutoMark={h.setAutoMark}
+              onZoom={h.zoomFont}
             />
             );
           })}
@@ -1717,6 +1736,9 @@ function Workspace({
           title={modal.tabId ? "Guardar como sesión" : undefined}
           defaultFolder={modal.folder}
           folders={folders}
+          termPresets={allPresets}
+          termFallback={preset}
+          font={settings.fontFamily}
           onClose={() => setModal(null)}
           onSave={saveSession}
         />
@@ -1736,6 +1758,7 @@ function Workspace({
             mcpWindows={mcp.windows}
             onRevokeWindow={mcp.revoke}
             onRevokeWindows={mcp.revokeAll}
+            onShortcuts={() => setShortcutsOpen(true)}
             onChange={update}
             onClose={() => {
               setSettingsOpen(false);
@@ -1858,6 +1881,7 @@ function Workspace({
         </>
       )}
       {perfMeter && <PerfMeter onClose={() => setPerfMeter(false)} />}
+      {shortcutsOpen && <ShortcutSheet onClose={() => { setShortcutsOpen(false); activeCtrl()?.focus(); }} />}
       {paletteOpen && (
         <CommandPalette
           sessions={sessions}
@@ -1928,6 +1952,17 @@ function Workspace({
               detail: "Elige qué sesiones: XML compatible con SecureCRT o JSON",
               run: () => setExportFolder(""),
             },
+            { label: "Atajos de teclado", detail: "Hoja de solo lectura con todos los atajos de esta plataforma", run: () => setShortcutsOpen(true) },
+            { label: "Aumentar tamaño de fuente", detail: `Ahora ${settings.fontSize}px (máximo 28)`, shortcut: zoomInLabel, onlyWithQuery: true, run: () => h.zoomFont(1) },
+            { label: "Reducir tamaño de fuente", detail: `Ahora ${settings.fontSize}px (mínimo 9)`, shortcut: zoomOutLabel, onlyWithQuery: true, run: () => h.zoomFont(-1) },
+            { label: "Restablecer tamaño de fuente", detail: `Vuelve a ${ZOOM_DEFAULT}px`, shortcut: zoomResetLabel, onlyWithQuery: true, run: () => update({ fontSize: ZOOM_DEFAULT }) },
+            // Esquema global de la terminal (las sesiones con esquema propio conservan el suyo).
+            ...[{ id: "auto", name: "Automático" }, ...allPresets].map((p) => ({
+              label: `Esquema de terminal: ${p.name}`,
+              detail: settings.terminalTheme === p.id ? "Es el esquema actual" : p.id === "auto" ? "Sigue el modo claro u oscuro de la interfaz" : "Cambia el esquema de las pestañas sin esquema propio",
+              onlyWithQuery: true,
+              run: () => update({ terminalTheme: p.id }),
+            })),
             ...(tabs.length
               ? [
                   {

@@ -1006,11 +1006,11 @@ const EXEC_PROMPTS = {
   }
 }
 
-// ---------- Color de la sugerencia: se ve y se distingue en los 17 temas ----------
+// ---------- Color de la sugerencia: se ve y se distingue en todos los temas ----------
 
 {
   const { presets } = await import("../../src/lib/theme.ts");
-  assert.equal(presets.length, 17);
+  assert.ok(presets.length >= 21, "17 originales, Producción y Laboratorio, y Everforest (2)");
   const rows = [];
   for (const p of presets) {
     const t = p.theme;

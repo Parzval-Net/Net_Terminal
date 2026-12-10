@@ -188,6 +188,27 @@ export const presets: TermPreset[] = [
     ]),
   },
   {
+    // Colores oficiales de https://github.com/sainnhe/everforest (palette.md, contraste medio), MIT. Everforest no
+    // define los 16 ANSI: la asignación (rojo, verde, amarillo, azul, púrpura y aqua a sus ANSI) es de NetTerminal.
+    id: "everforest-dark",
+    name: "Everforest oscuro",
+    dark: true,
+    theme: t("#2d353b", "#d3c6aa", "#d3c6aa", "#543a48", [
+      "#475258", "#e67e80", "#a7c080", "#dbbc7f", "#7fbbb3", "#d699b6", "#83c092", "#d3c6aa",
+      "#859289", "#e67e80", "#a7c080", "#dbbc7f", "#7fbbb3", "#d699b6", "#83c092", "#d3c6aa",
+    ]),
+  },
+  {
+    // Igual que el anterior, variante clara (contraste medio).
+    id: "everforest-light",
+    name: "Everforest claro",
+    dark: false,
+    theme: t("#fdf6e3", "#5c6a72", "#5c6a72", "#eaedc8", [
+      "#5c6a72", "#f85552", "#8da101", "#dfa000", "#3a94c5", "#df69ba", "#35a77c", "#e6e2cc",
+      "#939f91", "#f85552", "#8da101", "#dfa000", "#3a94c5", "#df69ba", "#35a77c", "#f4f0d9",
+    ]),
+  },
+  {
     id: "solarized-dark",
     name: "Solarized oscuro",
     dark: true,
@@ -199,12 +220,56 @@ export const presets: TermPreset[] = [
     dark: false,
     theme: t("#fdf6e3", "#657b83", "#586e75", "#eee8d5", solarizedAnsi),
   },
+  {
+    // Paleta propia de NetTerminal para distinguir de un vistazo las pestañas de producción: fondo rojo
+    // oscuro. Texto y colores ANSI con 4,5:1 o más contra el fondo (WCAG AA; lo comprueba una prueba).
+    id: "produccion",
+    name: "Producción",
+    dark: true,
+    theme: t("#2a1014", "#f7e9e9", "#ffd0d0", "#6a2a34", [
+      "#4a2229", "#ff9393", "#8fe3a0", "#f2d27a", "#92b9ff", "#e8a3ea", "#80dcdc", "#f0dede",
+      "#b38990", "#ffb0b0", "#b0f0bd", "#ffe6a0", "#b3cfff", "#f4c2f5", "#a6eded", "#ffffff",
+    ]),
+  },
+  {
+    // Paleta propia de NetTerminal para laboratorio y pruebas: fondo verde oscuro, mismo criterio de contraste.
+    id: "laboratorio",
+    name: "Laboratorio",
+    dark: true,
+    theme: t("#0e2a1d", "#e5f4ea", "#b8f5cf", "#25583d", [
+      "#1d4a33", "#ff9b9b", "#8ae89d", "#efd47e", "#8fbaff", "#dfa6f0", "#7fe0d4", "#dcefe2",
+      "#6fa085", "#ffb7b7", "#aef5bd", "#ffe7a3", "#b2d0ff", "#ecc4f7", "#a5f0e6", "#ffffff",
+    ]),
+  },
 ];
 
-/** "auto" sigue el modo de la interfaz. */
-export function resolvePreset(id: string, appDark: boolean): TermPreset {
-  if (id === "auto") return presets[appDark ? 0 : 1];
-  return presets.find((p) => p.id === id) ?? presets[appDark ? 0 : 1];
+/** Valores del contraste mínimo de la terminal (`minimumContrastRatio` de xterm): 1 lo desactiva. */
+export const MIN_CONTRAST_VALUES = [1, 3, 4.5, 7] as const;
+
+/** Esquema que se usa con la interfaz clara y con la oscura cuando el tema es «auto» ("auto" = el de siempre). */
+export interface AutoPair {
+  light: string;
+  dark: string;
+}
+
+/**
+ * "auto" sigue el modo de la interfaz: con `pair`, el esquema elegido para ese modo (si ya no existe o es "auto",
+ * el predeterminado del modo). Un id fijo ignora `pair`.
+ */
+export function resolvePreset(id: string, appDark: boolean, custom: readonly TermPreset[] = [], pair?: AutoPair): TermPreset {
+  const fallback = presets[appDark ? 0 : 1];
+  const want = id === "auto" ? (appDark ? pair?.dark : pair?.light) : id;
+  if (!want || want === "auto") return fallback;
+  return presets.find((p) => p.id === want) ?? custom.find((p) => p.id === want) ?? fallback;
+}
+
+/**
+ * Esquema de la terminal de una sesión: el suyo si `termTheme` es el id de un esquema que existe; si no
+ * (sin valor, borrado o desconocido), el global. Devuelve siempre un objeto estable (los de `presets`).
+ */
+export function sessionPreset(termTheme: string | undefined, fallback: TermPreset, custom: readonly TermPreset[] = []): TermPreset {
+  if (!termTheme) return fallback;
+  return presets.find((p) => p.id === termTheme) ?? custom.find((p) => p.id === termTheme) ?? fallback;
 }
 
 /** Sigue el modo claro/oscuro del sistema operativo. */

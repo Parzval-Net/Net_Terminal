@@ -126,6 +126,14 @@ export function lineRisks(detail: string, risk: (cmd: string) => Risk): { line: 
     .map((line) => ({ line, risk: risk(line) }));
 }
 
+/**
+ * ¿Se marca el riesgo en cada línea? Solo si hay varias y no todas tienen el mismo: cuando coinciden, el riesgo
+ * ya está en el encabezado del diálogo y repetirlo en cada línea es ruido (el color de la línea se mantiene).
+ */
+export function showLineBadges(rows: readonly { risk: Risk }[]): boolean {
+  return rows.length > 1 && rows.some((r) => r.risk !== rows[0].risk);
+}
+
 /** ¿Se puede ofrecer la ventana para esta solicitud? (comandos de una conexión, no abrir sesiones). */
 export const canOfferWindow = (req: WindowRequest) => AUTO_TOOLS.has(req.tool) && !!req.connection;
 

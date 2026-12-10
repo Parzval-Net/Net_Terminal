@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Columns2, History, LayoutGrid, Lock, Maximize2, Minimize2, Plus, Radio, Rows2, Search, TextSearch, X } from "lucide-react";
+import { ChevronDown, Columns2, History, LayoutGrid, Lock, Maximize2, Minimize2, Plus, Radio, Rows2, Search, TextSearch, X } from "lucide-react";
 import { newTabMenuItems } from "./tabMenu";
 import { SplitLayout, layoutLabel } from "../lib/split";
 import { tabPaneNumbers } from "../lib/paneNumbers";
@@ -227,6 +227,30 @@ export const TabBar = memo(function TabBar(props: TabBarProps) {
     return () => cancelAnimationFrame(frame);
   }, [activeId, tabs.length]);
 
+  // Con la ventana angosta (o muchas pestañas, o la vista dividida con sus botones) la franja se desplaza sin
+  // barra visible y parte de las pestañas queda fuera de alcance: aparece un botón con la lista de todas.
+  const [overflow, setOverflow] = useState(false);
+  useEffect(() => {
+    const strip = stripRef.current;
+    if (!strip) return;
+    const measure = () => setOverflow(strip.scrollWidth > strip.clientWidth + 1);
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(strip);
+    if (strip.firstElementChild) ro.observe(strip.firstElementChild);
+    // La rueda vertical del mouse desplaza la franja (que es horizontal).
+    const wheel = (e: WheelEvent) => {
+      if (strip.scrollWidth <= strip.clientWidth || Math.abs(e.deltaX) > Math.abs(e.deltaY) || e.ctrlKey) return;
+      strip.scrollLeft += e.deltaY;
+      e.preventDefault();
+    };
+    strip.addEventListener("wheel", wheel, { passive: false });
+    return () => {
+      ro.disconnect();
+      strip.removeEventListener("wheel", wheel);
+    };
+  }, [vertical, tabs.length]);
+
   // Pestañas que reciben lo que se envía desde Notas, catálogo o botones cuando el destino no es
   // solo la pestaña actual: llevan borde superior de aviso e ícono (forma además de color).
   const bcTarget = useBroadcastTarget();
@@ -403,6 +427,34 @@ export const TabBar = memo(function TabBar(props: TabBarProps) {
           </button>
         )}
       </div>
+      {overflow && (
+        <button
+          onMouseDown={(e) => e.stopPropagation()}
+          onClick={(e) => {
+            const r = e.currentTarget.getBoundingClientRect();
+            setMenu((m) =>
+              m
+                ? null
+                : {
+                    x: Math.max(4, r.right - 240),
+                    y: r.bottom + 4,
+                    radio: true,
+                    items: [
+                      ...tabs.map((t): MenuItem => [`${paneOf.get(t.id) ? `${paneOf.get(t.id)}. ` : ""}${tabTitle(t)}`, <SessionIcon key={t.id} type={t.session.type} size={13} quick={isQuickSession(t.session)} />, () => onSelect(t.id), t.id === activeId]),
+                      ["Nueva terminal local", <Plus size={13} />, props.onNew, false],
+                    ],
+                  },
+            );
+          }}
+          title={`Todas las pestañas (${tabs.length})`}
+          aria-label={`Todas las pestañas, ${tabs.length}`}
+          aria-haspopup="menu"
+          className="mb-[5px] h-6 shrink-0 flex items-center gap-0.5 px-1 rounded-md text-[11px] tabular-nums text-muted hover:text-fg hover:bg-hover"
+        >
+          {tabs.length}
+          <ChevronDown aria-hidden size={13} />
+        </button>
+      )}
       {/* Acciones de la terminal activa: las mismas de la barra de estado, junto a las pestañas a las que se aplican. */}
       {activeTab && props.onToggleFind && (
         <button

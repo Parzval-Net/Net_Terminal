@@ -801,6 +801,29 @@ Generado con `node scripts/licenses/generar-avisos.mjs` a partir de `package-loc
 | zvariant_utils | 2.1.0 | MIT | https://github.com/dbus2/zbus/ |
 | zvariant_utils | 4.2.0 | MIT | https://github.com/z-galaxy/zbus/ |
 
+## Paletas de color
+
+Los temas de terminal incluidos reproducen paletas publicadas (solo los valores de color) en los repositorios siguientes. La licencia y el copyright se tomaron del archivo LICENSE de cada uno; el texto de MIT y de Apache-2.0 está en «Textos de licencia».
+
+| Tema | Origen | Licencia | Copyright |
+| --- | --- | --- | --- |
+| Dracula | https://github.com/dracula/dracula-theme | MIT | Copyright (c) 2023 Dracula Theme |
+| Nord | https://github.com/nordtheme/nord | MIT | Copyright © 2016-present Sven Greb |
+| One Dark | https://github.com/atom/one-dark-syntax | MIT | Copyright (c) 2016 GitHub Inc. |
+| Gruvbox | https://github.com/morhetz/gruvbox | MIT/X11 | ver el archivo LICENSE del repositorio |
+| Tokyo Night | https://github.com/folke/tokyonight.nvim | Apache-2.0 | sin titular en el texto de la licencia del repositorio |
+| Catppuccin Mocha y Latte | https://github.com/catppuccin/catppuccin | MIT | Copyright (c) 2021 Catppuccin |
+| GitHub Dark | https://github.com/primer/github-vscode-theme | MIT | Copyright (c) 2020 Primer |
+| Rosé Pine | https://github.com/rose-pine/alacritty | MIT | Copyright (c) Rosé Pine |
+| Solarized oscuro y claro | https://github.com/altercation/solarized | MIT | Copyright (c) 2011 Ethan Schoonover |
+| Everforest oscuro y claro | https://github.com/sainnhe/everforest | MIT | Copyright (c) 2019 sainnhe |
+| Monokai | https://github.com/alacritty/alacritty-theme (themes/monokai.toml) | sin licencia verificada | — |
+
+- **Tokyo Night:** No es MIT: Apache-2.0 (texto en la sección «Textos de licencia»).
+- **Everforest oscuro y claro:** Colores de palette.md (contraste medio). La asignación a los 16 colores ANSI es de NetTerminal.
+- **Monokai:** El repositorio de origen es Apache-2.0 pero no declara la licencia de cada tema, y no se encontró una licencia propia de la paleta Monokai. Pendiente de decisión.
+- **Paletas propias de NetTerminal:** NetTerminal oscuro y claro, Clásico, Fósforo verde, Ámbar, Producción y Laboratorio.
+
 ## Avisos de copyright
 
 Líneas de copyright tomadas del archivo de licencia de cada paquete. Los paquetes sin línea de copyright en su archivo de licencia se rigen por el texto de la sección siguiente.

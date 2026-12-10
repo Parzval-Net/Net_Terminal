@@ -3,7 +3,7 @@ import { Bot } from "lucide-react";
 import { useDragResize } from "../lib/useDragResize";
 import { useModal } from "../lib/useModal";
 import { Risk, computeRisk, riskLabel, textRisk } from "../lib/packs";
-import { BATCH_TOOL, DISCOVER_TOOL, LAB_TOOL, NOTE_TOOLS, WINDOW_MINUTES, canOfferWindowFor, isWindowMinutes, lineRisks } from "../lib/mcpWindow";
+import { BATCH_TOOL, DISCOVER_TOOL, LAB_TOOL, NOTE_TOOLS, WINDOW_MINUTES, canOfferWindowFor, isWindowMinutes, lineRisks, showLineBadges } from "../lib/mcpWindow";
 import { useArmed } from "../lib/approvalArm";
 
 const BADGE: Record<Risk, string> = {
@@ -85,6 +85,7 @@ export function ApprovalDialog({ request, pending, windowMinutes = 15, onDecide 
   const action = ACTION[request.tool] ?? "ejecutar en";
   const risk = useMemo(() => (isOpen || isNote ? null : textRisk(request.detail)), [request, isOpen, isNote]);
   const lines = useMemo(() => (isOpen || isNote ? [] : lineRisks(request.detail, computeRisk)), [request, isOpen, isNote]);
+  const lineBadges = showLineBadges(lines);
   // Lo que puede cortar servicio exige una confirmación extra antes de habilitar "Permitir".
   const [ack, setAck] = useState(false);
   const blocked = risk === "disruptive" && !ack;
@@ -138,7 +139,7 @@ export function ApprovalDialog({ request, pending, windowMinutes = 15, onDecide 
             {lines.map((l, i) => (
               <div key={i} className={`flex items-start gap-2 px-2.5 py-0.5 ${LINE[l.risk]}`}>
                 <span className="flex-1 whitespace-pre-wrap break-all">{l.line}</span>
-                {lines.length > 1 && l.risk !== "read" && (
+                {lineBadges && l.risk !== "read" && (
                   <span className={`shrink-0 rounded px-1 text-[10.5px] font-sans font-medium ${BADGE[l.risk]}`}>{riskLabel[l.risk]}</span>
                 )}
               </div>

@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { ArrowLeftRight, BellRing, Blocks, Bot, Check, FolderOpen, Highlighter, Info, KeyRound, Palette, ScrollText, Search, SquareTerminal, X } from "lucide-react";
+import { ArrowLeftRight, BellRing, Blocks, Bot, FolderOpen, Highlighter, Info, KeyRound, Palette, ScrollText, Search, SquareTerminal, X } from "lucide-react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import logo from "../assets/logo.svg";
@@ -9,7 +9,8 @@ import { AiSettings } from "./AiSettings";
 import type { ConsultWindow } from "../lib/mcpWindow";
 import { useDragResize } from "../lib/useDragResize";
 import { useModal } from "../lib/useModal";
-import { Item, Segmented, Switch } from "./controls";
+import { Item, Segmented, SettingFocusContext, Switch } from "./controls";
+import { type SettingEntry, type SettingsSection, fold, searchSettings } from "../lib/settingsIndex";
 import type { ITheme } from "@xterm/xterm";
 import { HighlightSettings } from "./HighlightSettings";
 import { AlertSettings } from "./AlertSettings";
@@ -18,8 +19,9 @@ import { allFolders } from "../lib/folders";
 import { readText } from "@tauri-apps/plugin-clipboard-manager";
 import { Settings, UpdateInfo, defaultSettings } from "../lib/settings";
 import { Session } from "../types";
-import { TermPreset, fontStack, presets } from "../lib/theme";
-import { zoomLabel } from "../lib/platform";
+import { MIN_CONTRAST_VALUES } from "../lib/theme";
+import { TermThemeGallery } from "./SchemeManager";
+import { wheelZoomLabel, zoomInLabel, zoomOutLabel, zoomResetLabel } from "../lib/platform";
 import { GHOST_COLORS, GHOST_STYLES, type GhostColor, type GhostStyle, LIST_KEYS, type ListKey, TIP_TIMES, clearUsage } from "../lib/suggest";
 
 import { plural } from "../lib/plural";
@@ -40,11 +42,13 @@ interface Props {
   mcpWindows?: ConsultWindow[];
   onRevokeWindow?: (conn: string, clientKey: string) => void;
   onRevokeWindows?: () => void;
+  /** Abre la hoja de atajos (Acerca de). */
+  onShortcuts?: () => void;
   onChange: (patch: Partial<Settings>) => void;
   onClose: () => void;
 }
 
-export type Section = "appearance" | "highlight" | "terminal" | "alerts" | "modules" | "ai" | "credentials" | "data" | "sessions" | "about";
+export type Section = SettingsSection;
 
 const MODULES: [ModuleId, string, string][] = [
   ["monitor", "Monitoreo", "Sondas ICMP/TCP con gráfico y alarma sonora"],
@@ -68,7 +72,7 @@ const MODULES: [ModuleId, string, string][] = [
  * `keywords`: lo que busca el cuadro de búsqueda (etiquetas de los ajustes de la sección).
  */
 const sections: { id: Section; label: string; Icon: typeof Palette; group: string; keywords: string }[] = [
-  { id: "appearance", label: "Apariencia", Icon: Palette, group: "General", keywords: "interfaz claro oscuro sistema barra de sesiones flotante superpuesta pestañas verticales horizontales tema de terminal fuente tamaño interlineado cursor parpadeante colores" },
+  { id: "appearance", label: "Apariencia", Icon: Palette, group: "General", keywords: "interfaz claro oscuro sistema barra de sesiones flotante superpuesta pestañas verticales horizontales tema de terminal fuente tamaño interlineado cursor parpadeante colores contraste mínimo legibilidad" },
   { id: "terminal", label: "Terminal", Icon: SquareTerminal, group: "General", keywords: "historial scrollback copiar al seleccionar pegar clic derecho confirmar al cerrar legacy ssh algoritmos antiguos ssh-rsa compatibilidad sugerencias de comandos autocompletar abreviaturas historial de sugerencias tecla de lista confirmar envío varias líneas barra de botones pausa entre líneas notas" },
   { id: "highlight", label: "Resaltado", Icon: Highlighter, group: "General", keywords: "resaltado sintaxis reglas regex esquemas fabricante cisco juniper huawei fortinet colores exportar importar" },
   { id: "data", label: "Logs", Icon: ScrollText, group: "Sesiones y datos", keywords: "logs grabar automáticamente hora en cada línea nombre del archivo patrón anexar rotación diaria ocultar secretos carpeta de logs" },
@@ -96,6 +100,24 @@ const FONTS = [
   "Hack",
 ];
 
+const WEIGHT_NAMES: Record<number, string> = { 100: "Muy fina", 200: "Extraligera", 300: "Ligera", 400: "Normal", 500: "Media", 600: "Seminegrita", 700: "Negrita", 800: "Extranegrita", 900: "Negra" };
+const WEIGHTS_NORMAL = [300, 400, 500, 600];
+const WEIGHTS_BOLD = [600, 700, 800, 900];
+
+/** Grosor de la fuente: pocas opciones con nombre; un valor fuera de la lista (p. ej. de un .ntx) se muestra tal cual. */
+function WeightSelect({ label, value, options, onChange }: { label: string; value: number; options: number[]; onChange: (v: number) => void }) {
+  const list = options.includes(value) ? options : [...options, value].sort((x, y) => x - y);
+  return (
+    <select className="field !w-40" aria-label={label} value={value} onChange={(e) => onChange(Number(e.target.value))}>
+      {list.map((w) => (
+        <option key={w} value={w}>
+          {WEIGHT_NAMES[w] ? `${WEIGHT_NAMES[w]} (${w})` : String(w)}
+        </option>
+      ))}
+    </select>
+  );
+}
+
 export function SettingsModal({
   settings: s,
   appDark,
@@ -109,6 +131,7 @@ export function SettingsModal({
   mcpWindows,
   onRevokeWindow,
   onRevokeWindows,
+  onShortcuts,
   onChange,
   onClose,
 }: Props) {
@@ -133,11 +156,22 @@ export function SettingsModal({
     s.mcpEnabled && "la configuración del servidor MCP (se apaga y su token se borra)",
   ].filter((x): x is string => !!x);
   const [query, setQuery] = useState("");
-  const q = query.trim().toLowerCase();
+  const q = fold(query.trim());
+  /** Ajustes individuales que coinciden con lo buscado (llevan a su sección y resaltan la fila). */
+  const matches = useMemo(() => searchSettings(query), [query]);
   const visible = useMemo(
-    () => (q ? sections.filter((x) => x.label.toLowerCase().includes(q) || x.keywords.includes(q)) : sections),
-    [q],
+    () =>
+      q
+        ? sections.filter((x) => fold(x.label).includes(q) || fold(x.keywords).includes(q) || matches.some((m) => m.section === x.id))
+        : sections,
+    [q, matches],
   );
+  const [focusReq, setFocusReq] = useState<{ label: string; nonce: number } | null>(null);
+  const focusSeq = useRef(0);
+  const goTo = (m: SettingEntry) => {
+    setSection(m.section);
+    setFocusReq({ label: m.label, nonce: ++focusSeq.current });
+  };
   // Al buscar se muestra la primera sección que coincide.
   useEffect(() => {
     if (q && visible.length && !visible.some((x) => x.id === section)) setSection(visible[0].id);
@@ -180,8 +214,6 @@ export function SettingsModal({
     invoke<string>("data_dir").then(setDataDir).catch(() => {});
   }, []);
 
-  const autoPreset = presets[appDark ? 0 : 1];
-
   return (
     <div {...modal.overlay} className="fixed inset-0 z-50 grid place-items-center bg-black/25 p-4" onMouseDown={onClose}>
       <div
@@ -208,6 +240,10 @@ export function SettingsModal({
                 if (e.key === "Escape" && query) {
                   e.preventDefault();
                   setQuery("");
+                } else if (e.key === "Enter" && matches.length) {
+                  // Enter abre el primer ajuste encontrado.
+                  e.preventDefault();
+                  goTo(matches[0]);
                 }
               }}
             />
@@ -222,6 +258,7 @@ export function SettingsModal({
                   key={id}
                   onClick={(e) => {
                     setSection(id);
+                    setFocusReq(null);
                     // El foco sigue a la sección elegida. En WebKit un clic no enfoca el botón y el anillo
                     // quedaba en la sección anterior, que se leía como la activa. Abierto con el mouse,
                     // :focus-visible no dibuja anillo; con teclado, coincide con la selección.
@@ -244,6 +281,23 @@ export function SettingsModal({
               ))}
             </div>
           ))}
+          {matches.length > 0 && (
+            <div className="pb-1.5" role="group" aria-label="Ajustes encontrados">
+              <div className="hidden @[640px]:block px-2 pt-1.5 pb-1 text-[11px] font-semibold uppercase tracking-wide text-muted">Ajustes encontrados</div>
+              {matches.map((m) => (
+                <button
+                  key={`${m.section}-${m.label}`}
+                  type="button"
+                  onClick={() => goTo(m)}
+                  title={`${m.label} (${sections.find((x) => x.id === m.section)?.label})`}
+                  className="hidden @[640px]:block w-full px-2 py-1 rounded-md text-left text-muted hover:text-fg hover:bg-hover focus-visible:outline-offset-2"
+                >
+                  <span className="block truncate text-fg">{m.label}</span>
+                  <span className="block truncate text-[11px]">{sections.find((x) => x.id === m.section)?.label}</span>
+                </button>
+              ))}
+            </div>
+          )}
           {q && !visible.length && <p className="px-2 text-[11.5px] text-muted">Sin resultados</p>}
         </nav>
 
@@ -262,10 +316,8 @@ export function SettingsModal({
             </button>
           </header>
 
-          {/* Las ayudas de cada fila (Item, id terminado en -hint) muestran hasta dos líneas en vez de
-              cortarse en una: truncar dejaba "…se ab…" justo antes del dato útil. El texto completo
-              sigue en el tooltip. */}
-          <div className="flex-1 overflow-y-auto px-5 py-4 space-y-5 [&_[id$=-hint]]:whitespace-normal [&_[id$=-hint]]:line-clamp-2 [&_[id$=-hint]]:[overflow-wrap:anywhere]">
+          <SettingFocusContext.Provider value={focusReq}>
+          <div className="flex-1 overflow-y-auto px-5 py-4 space-y-5">
             {section === "appearance" && (
               <>
                 <Item label="Interfaz">
@@ -298,27 +350,20 @@ export function SettingsModal({
                   <Switch checked={s.floatingSidebar} onChange={(v) => onChange({ floatingSidebar: v })} />
                 </Item>
 
-                <div role="group" aria-labelledby="term-theme-label">
-                  <div id="term-theme-label" className="mb-2 text-[12px] font-medium text-muted">Tema de terminal</div>
-                  <div className="grid grid-cols-3 gap-2">
-                    <ThemeCard
-                      preset={{ ...autoPreset, name: "Automático" }}
-                      hint="Sigue la interfaz"
-                      selected={s.terminalTheme === "auto"}
-                      onClick={() => onChange({ terminalTheme: "auto" })}
-                      font={s.fontFamily}
-                    />
-                    {presets.map((p) => (
-                      <ThemeCard
-                        key={p.id}
-                        preset={p}
-                        selected={s.terminalTheme === p.id}
-                        onClick={() => onChange({ terminalTheme: p.id })}
-                        font={s.fontFamily}
-                      />
+                <TermThemeGallery settings={s} appDark={appDark} sessions={sessions} onChange={onChange} />
+
+                <Item
+                  label="Contraste mínimo del texto"
+                  hint="Aclara u oscurece los colores poco legibles que envía el equipo, p. ej. azul oscuro sobre negro. Puede alterar los colores exactos"
+                >
+                  <select className="field !w-40" value={s.terminalMinContrast} onChange={(e) => onChange({ terminalMinContrast: Number(e.target.value) })}>
+                    {MIN_CONTRAST_VALUES.map((v) => (
+                      <option key={v} value={v}>
+                        {v === 1 ? "Desactivado" : `${String(v).replace(".", ",")}:1${v === 4.5 ? " (AA)" : v === 7 ? " (AAA)" : ""}`}
+                      </option>
                     ))}
-                  </div>
-                </div>
+                  </select>
+                </Item>
 
                 <Item label="Fuente">
                   <input
@@ -335,7 +380,7 @@ export function SettingsModal({
                   </datalist>
                 </Item>
 
-                <Item label="Tamaño" hint={`${zoomLabel}+ / ${zoomLabel}- también lo ajusta`}>
+                <Item label="Tamaño" hint={`Aumentar ${zoomInLabel} · Reducir ${zoomOutLabel} · Restablecer ${zoomResetLabel} · También ${wheelZoomLabel}`}>
                   <div className="flex items-center gap-2">
                     <input
                       type="range"
@@ -348,6 +393,14 @@ export function SettingsModal({
                     />
                     <span className="w-10 text-right tabular-nums">{s.fontSize}px</span>
                   </div>
+                </Item>
+
+                <Item label="Grosor del texto">
+                  <WeightSelect label="Grosor del texto" value={s.fontWeight} options={WEIGHTS_NORMAL} onChange={(v) => onChange({ fontWeight: v })} />
+                </Item>
+
+                <Item label="Grosor de la negrita" hint="Si la fuente no tiene ese grosor, se usa el más cercano que tenga">
+                  <WeightSelect label="Grosor de la negrita" value={s.fontWeightBold} options={WEIGHTS_BOLD} onChange={(v) => onChange({ fontWeightBold: v })} />
                 </Item>
 
                 <Item label="Interlineado">
@@ -530,7 +583,7 @@ export function SettingsModal({
               </>
             )}
 
-            {section === "about" && <About settings={s} onChange={onChange} />}
+            {section === "about" && <About settings={s} onChange={onChange} onShortcuts={onShortcuts} />}
 
             {section === "credentials" && <CredentialSettings settings={s} onChange={onChange} />}
 
@@ -606,6 +659,7 @@ export function SettingsModal({
               </>
             )}
           </div>
+          </SettingFocusContext.Provider>
 
           <footer className="flex justify-between items-center gap-3 px-5 h-12 border-t border-line">
             {section !== "credentials" && section !== "about" ? (
@@ -814,7 +868,7 @@ function UpdateSettings({ settings: s, onChange }: { settings: Settings; onChang
 }
 
 /** Acerca de: versión, autor, repositorio y el bloque de actualizaciones (misma información). */
-function About({ settings, onChange }: { settings: Settings; onChange: (p: Partial<Settings>) => void }) {
+function About({ settings, onChange, onShortcuts }: { settings: Settings; onChange: (p: Partial<Settings>) => void; onShortcuts?: () => void }) {
   const [version, setVersion] = useState("");
   const [repo, setRepo] = useState("");
   useEffect(() => {
@@ -840,6 +894,13 @@ function About({ settings, onChange }: { settings: Settings; onChange: (p: Parti
         </button>
       )}
     </div>
+    {onShortcuts && (
+      <Item label="Atajos de teclado" hint="Hoja de solo lectura con los atajos de esta plataforma. También en la paleta (buscar «atajos»)">
+        <button onClick={onShortcuts} className="px-3 h-7 rounded-md border border-line hover:bg-hover text-[12px]">
+          Ver atajos
+        </button>
+      </Item>
+    )}
     <UpdateSettings settings={settings} onChange={onChange} />
     </div>
   );
@@ -861,52 +922,6 @@ function ClearSuggestHistory() {
         {done ? "Historial borrado" : "Borrar historial de sugerencias"}
       </button>
     </Item>
-  );
-}
-
-function ThemeCard({
-  preset,
-  hint,
-  selected,
-  onClick,
-  font,
-}: {
-  preset: TermPreset;
-  hint?: string;
-  selected: boolean;
-  onClick: () => void;
-  font: string;
-}) {
-  const t = preset.theme;
-  const swatches = [t.red, t.green, t.yellow, t.blue, t.magenta, t.cyan];
-  return (
-    <button
-      onClick={onClick}
-      aria-pressed={selected}
-      className={`text-left rounded-lg border overflow-hidden ${
-        selected ? "border-accent ring-2 ring-[var(--selected)]" : "border-line hover:border-muted"
-      }`}
-    >
-      <div className="px-2.5 py-2 text-[11px] leading-snug" style={{ background: t.background, color: t.foreground, fontFamily: fontStack(font) }}>
-        <div>
-          <span style={{ color: t.green }}>noc@core</span>
-          <span style={{ color: t.blue }}>:~</span>$ show ver
-        </div>
-        <div className="flex gap-1 mt-1.5">
-          {swatches.map((c, i) => (
-            <span key={i} className="w-2.5 h-2.5 rounded-full" style={{ background: c }} />
-          ))}
-        </div>
-      </div>
-      {/* Nombre en una línea y subtítulo debajo: en la misma línea el subtítulo se cortaba ("Sigue la int…"). */}
-      <div className="flex items-center justify-between gap-1 px-2.5 min-h-7 py-1 text-[12px] leading-tight">
-        <span className="min-w-0" title={hint ? `${preset.name} · ${hint}` : preset.name}>
-          <span className="block truncate">{preset.name}</span>
-          {hint && <span className="block truncate text-[11px] text-muted">{hint}</span>}
-        </span>
-        {selected && <Check size={13} className="text-accent shrink-0" />}
-      </div>
-    </button>
   );
 }
 

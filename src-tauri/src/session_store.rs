@@ -227,6 +227,7 @@ impl SessionStore {
             parity: None,
             flow_control: None,
             highlight: None,
+            term_theme: None,
             on_connect: None,
             newline: None,
             backspace: None,
@@ -267,6 +268,7 @@ impl SessionStore {
         if crate::credentials::reserved_id(&session.id) {
             return Err("Id de sesión inválido".into());
         }
+        session.sanitize_term_theme();
         let mut inner = self.lock();
         Self::writable(&inner)?;
         let list = &mut inner.sessions;
@@ -293,6 +295,7 @@ impl SessionStore {
             s.id = Uuid::new_v4().to_string();
             // Una sesión importada nunca trae contraseña guardada.
             s.save_password = None;
+            s.sanitize_term_theme();
             s.created_at = now.clone();
             list.push(s);
         }
@@ -305,10 +308,11 @@ impl SessionStore {
         let mut inner = self.lock();
         Self::writable(&inner)?;
         let list = &mut inner.sessions;
-        for s in changed {
+        for mut s in changed {
             if crate::credentials::reserved_id(&s.id) {
                 continue;
             }
+            s.sanitize_term_theme();
             if let Some(idx) = list.iter().position(|x| x.id == s.id) {
                 list[idx] = s;
             }
@@ -448,6 +452,32 @@ mod tests {
             .filter(|e| e.file_name().to_string_lossy().starts_with("sessions.corrupt-"))
             .count();
         assert!(backups >= 1);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn term_theme_survives_save_and_reload_and_is_validated() {
+        let dir = temp_dir();
+        let store = super::SessionStore::new(&dir);
+        let mk = |theme: Option<&str>| {
+            let mut s = crate::models::Session::blank("core".into(), crate::models::SessionType::Ssh);
+            s.host = Some("192.0.2.1".into());
+            s.term_theme = theme.map(String::from);
+            s
+        };
+        let saved = store.save(mk(Some("produccion"))).unwrap();
+        assert_eq!(saved.term_theme.as_deref(), Some("produccion"));
+        let bad = store.save(mk(Some("a b;c"))).unwrap();
+        assert!(bad.term_theme.is_none(), "un id inválido se descarta al guardar");
+        let none = store.save(mk(None)).unwrap();
+        // Recargar desde el archivo: el campo no se pierde y las sesiones sin él no lo escriben.
+        let again = super::SessionStore::new(&dir);
+        assert_eq!(again.get(&saved.id).unwrap().term_theme.as_deref(), Some("produccion"));
+        let raw = std::fs::read_to_string(dir.join("sessions.json")).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        let find = |id: &str| v.as_array().unwrap().iter().find(|x| x["id"] == id).cloned().unwrap();
+        assert_eq!(find(&saved.id)["term_theme"], "produccion");
+        assert!(find(&none.id).get("term_theme").is_none(), "aditivo: sin valor no se escribe");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

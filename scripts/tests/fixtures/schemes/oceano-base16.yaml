@@ -1,0 +1,20 @@
+# Archivo de ejemplo (datos ficticios)
+scheme: "Oceano base16 de prueba"
+author: "Pruebas de NetTerminal"
+variant: dark
+base00: "101820" # base00
+base01: "1b2430" # base01
+base02: "2a3c52" # base02
+base03: "4b5a6e" # base03
+base04: "9aa6b5" # base04
+base05: "d5dbe3" # base05
+base06: "e6ebf2" # base06
+base07: "f5f8fc" # base07
+base08: "e5707a" # base08
+base09: "e8a070" # base09
+base0A: "e0c070" # base0A
+base0B: "7fc98f" # base0B
+base0C: "63c7c0" # base0C
+base0D: "6fa3e8" # base0D
+base0E: "c08fe0" # base0E
+base0F: "b07a60" # base0F
