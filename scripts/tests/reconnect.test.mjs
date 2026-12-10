@@ -29,6 +29,10 @@ for (const line of ["exits", "exit now", "e xit", "show exit", "quitx\x7f", "exi
 R.noteSent("b", "\x04", T0);
 assert.equal(R.lastExit("b"), T0, "Ctrl+D en línea vacía");
 assert.equal(R.lastExit("nunca"), null);
+// Un `exit` al final de un bloque pegado (configuración que corta la gestión) no es una salida deliberada.
+R.noteSent("p", "interface Vlan1\r ip address 192.0.2.1 255.255.255.0\rexit\r", T0);
+assert.equal(R.lastExit("p"), null, "exit dentro de un pegado");
+
 // No se guarda lo tecleado (tras `enable` suele ser una contraseña), ni en la línea en curso ni al enviarla.
 R.noteSent("s", "enable\r", T0);
 R.noteSent("s", "Clave-Ficticia-2026", T0);
@@ -40,15 +44,28 @@ assert.ok(!/Clave|osa|enable/.test(st), `sin texto: ${st}`);
 assert.equal(R.lastSent, undefined, "ya no se expone la última línea");
 
 const tail = "core-sw01#exit\r\n";
+const W = R.EXIT_WINDOW_MS;
+assert.ok(W >= 3000 && W <= 5000, "ventana de pocos segundos desde el Enter");
+// SSH o shell local con código 0: fin normal.
 assert.equal(R.noRetryReason("Sesión finalizada", tail, null, T0), "normal");
-assert.equal(R.noRetryReason("Conexión cerrada por el host remoto", "", null, T0), "normal");
+// Caídas: se reintenta.
 assert.equal(R.noRetryReason("Proceso terminado (código 255)", "Connection to 192.0.2.10 closed by remote host.", null, T0), null);
 assert.equal(R.noRetryReason("Conexión perdida: Connection reset by peer", "", null, T0), null);
+assert.equal(R.noRetryReason("Puerto desconectado: x", "", null, T0), null);
+// `exit` recién enviado y cierre ordenado: no se reintenta.
 for (const cmd of ["exit", "logout", "quit"]) {
   R.noteSent("x", `${cmd}\r`, T0);
   assert.equal(R.noRetryReason("Proceso terminado (código 1)", "", R.lastExit("x"), T0 + 2000), "exit", cmd);
 }
-assert.equal(R.noRetryReason("Proceso terminado (código 255)", "", T0, T0 + R.EXIT_WINDOW_MS + 1), null);
+assert.equal(R.noRetryReason("Conexión cerrada por el host remoto", "", T0, T0 + 2000), "exit", "Telnet: FIN tras exit");
+// ssh 255 (gestión cortada, p. ej. tras pegar `interface Vlan1 / ip address … / exit`): siempre se reintenta.
+assert.equal(R.noRetryReason("Proceso terminado (código 255)", "", T0, T0 + 1000), null, "255 tras exit");
+// El `exit` de un submodo o de un salto anidado hecho antes no explica una caída posterior.
+assert.equal(R.noRetryReason("Proceso terminado (código 1)", "", T0, T0 + W + 1), null, "exit viejo");
+assert.equal(R.noRetryReason("Conexión cerrada por el host remoto", "", T0, T0 + W + 1), null, "FIN mucho después del exit");
+// FIN sin exit reciente (reload, exec-timeout, servidor de consola que libera el puerto): se reintenta, como antes.
+assert.equal(R.noRetryReason("Conexión cerrada por el host remoto", "", null, T0), null, "FIN sin exit");
+assert.equal(R.noRetryReason("Conexión cerrada por el host remoto", "% Connection timed out; remote host not responding\r\n", null, T0), null);
 
 // Llave del equipo cambiada: nunca se reintenta (ssh rechaza igual en cada intento), aunque el
 // proceso salga con error; el aviso trae el remedio con el puerto cuando no es 22.

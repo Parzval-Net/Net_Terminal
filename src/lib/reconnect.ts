@@ -7,6 +7,8 @@ export const HOSTKEY_CHANGED = /remote host identification has changed|host key 
 
 /** El proceso (ssh, shell local) terminó con código 0: el backend lo informa así (src-tauri/src/connection.rs). */
 const CLEAN_EXIT = /^Sesión finalizada$/;
+/** Código de salida de un proceso que terminó con error. */
+const EXIT_CODE = /^Proceso terminado \(código (-?\d+)\)$/;
 /** El equipo cerró la conexión Telnet/TCP (FIN). También pasa con `reload`, `exec-timeout` o un servidor de consola que libera el puerto. */
 const REMOTE_FIN = /^Conexión cerrada por el host remoto$/;
 
@@ -18,7 +20,7 @@ const EXIT_PREFIX_MAX = Math.max(...EXIT_WORDS.map((w) => w.length));
  * Un comando de salida explica el cierre solo si se envió hace poco (desde el Enter): el `exit` de un
  * submodo de configuración o de un salto anidado hecho antes no justifica dejar de reconectar.
  */
-export const EXIT_WINDOW_MS = 60_000;
+export const EXIT_WINDOW_MS = 5_000;
 
 /**
  * Estado por conexión, sin guardar lo tecleado (tras `enable` la línea suele ser una contraseña):
@@ -54,6 +56,9 @@ export function noteSent(id: string, data: string, now = Date.now()) {
     t = { cand: "", extra: 0, sp: 0, exitAt: 0, esc: 0 };
     taps.set(id, t);
   }
+  // Líneas no vacías completadas en esta escritura: un `exit` al final de un bloque pegado (p. ej. una
+  // configuración que corta la gestión) no es una salida deliberada.
+  let lines = 0;
   for (const ch of data) {
     if (t.esc === 1) {
       t.esc = ch === "[" || ch === "O" ? 2 : 0;
@@ -70,7 +75,8 @@ export function noteSent(id: string, data: string, now = Date.now()) {
       const exit = t.extra === 0 && EXIT_WORDS.includes(t.cand);
       resetLine(t);
       if (empty) continue;
-      t.exitAt = exit ? now : 0;
+      lines++;
+      t.exitAt = exit && lines === 1 ? now : 0;
     } else if (ch === "\x7f" || ch === "\b") {
       if (t.extra > 0) t.extra--;
       else if (t.sp > 0) t.sp--;
@@ -109,8 +115,13 @@ export type NoRetry = "hostkey" | "normal" | "exit" | null;
 export function noRetryReason(reason: string, tail: string, exitAt: number | null, now = Date.now()): NoRetry {
   if (HOSTKEY_CHANGED.test(tail)) return "hostkey";
   const r = reason.trim();
-  if (CLEAN_EXIT.test(r) || REMOTE_FIN.test(r)) return "normal";
-  if (exitAt !== null && now - exitAt <= EXIT_WINDOW_MS) return "exit";
+  if (CLEAN_EXIT.test(r)) return "normal";
+  const recentExit = exitAt !== null && now >= exitAt && now - exitAt <= EXIT_WINDOW_MS;
+  if (!recentExit) return null;
+  const code = EXIT_CODE.exec(r);
+  // 255: ssh no pudo seguir (conexión perdida), no lo devolvió el equipo.
+  if (code && Number(code[1]) !== 255) return "exit";
+  if (REMOTE_FIN.test(r)) return "exit";
   return null;
 }
 
