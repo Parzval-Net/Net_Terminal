@@ -249,6 +249,13 @@ const req = (detail, over = {}) => ({ tool: "run_command", detail, connection: "
 
 // ---------- Riesgo por línea y oferta de la ventana ----------
 {
+  // Riesgo en cada línea solo si hay varias y no coinciden todas (si coinciden, ya está en el encabezado).
+  assert.equal(W.showLineBadges([]), false);
+  assert.equal(W.showLineBadges([{ risk: "change" }]), false, "una sola línea");
+  assert.equal(W.showLineBadges([{ risk: "change" }, { risk: "change" }, { risk: "change" }]), false, "todas iguales");
+  assert.equal(W.showLineBadges([{ risk: "read" }, { risk: "read" }]), false);
+  assert.equal(W.showLineBadges([{ risk: "read" }, { risk: "change" }]), true, "mezcla");
+  assert.equal(W.showLineBadges([{ risk: "change" }, { risk: "disruptive" }]), true);
   const rows = W.lineRisks("show clock\nconfigure terminal\n\nreload", computeRisk);
   assert.deepEqual(rows.map((r) => r.risk), ["read", "change", "disruptive"]);
   assert.equal(W.canOfferWindow(req("x")), true);
