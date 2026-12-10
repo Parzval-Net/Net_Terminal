@@ -28,6 +28,7 @@ Detalle técnico de NetTerminal: funciones completas, seguridad, formatos, API d
 - [Publicar una versión](#publicar-una-versión)
   - [Actualización con un clic](#actualización-con-un-clic)
 - [Desarrollo](#desarrollo)
+  - [Control de flujo de la salida](#control-de-flujo-de-la-salida)
   - [Regenerar las capturas](#regenerar-las-capturas)
   - [Videos tutoriales](#videos-tutoriales)
 - [Estructura](#estructura)
@@ -904,6 +905,36 @@ Las pruebas de Node importan los `.ts` de `src/lib` directamente y requieren Nod
 - **Avisos (toasts)**: van abajo a la derecha del área de terminal, a la izquierda del panel de Notas o Comandos abierto (`rightInset`), de modo que los errores (30 s) no tapan los botones del panel; se ven como máximo 3 a la vez (`MAX_TOASTS`; el resto se cuenta como «y N avisos más») y el botón «Cerrar aviso» mide 24 × 24 px. `toast(texto, tipo)` conserva su firma. Los informativos (y de IA) van en una región `role="status"` y los errores en `role="alert"`; cada aviso lleva ícono además del color y un botón de cierre, se pausa con el mouse encima o con el foco, los informativos duran 4 s y los errores 30 s (se pueden cerrar antes). Un aviso idéntico reemplaza al anterior. Los errores del backend se muestran como «No se pudo X. Motivo: …» (`failText` en `src/lib/errors.ts`).
 - **Pantalla de recuperación**: `ErrorBoundary` en la raíz (`src/main.tsx`) muestra el error, «Recargar la interfaz» y «Copiar detalle» (nombre y mensaje del error, pila y componentes: nunca contenido de terminales, notas ni ajustes) y registra el error en la consola. Recargar solo reinicia la interfaz: las conexiones viven en el proceso de la app (Rust) y no se cortan, pero la interfaz nueva empieza sin pestañas y no puede retomarlas; siguen activas en segundo plano hasta cerrar NetTerminal. Solo captura errores al dibujar, no los de manejadores de eventos ni de promesas.
 - **Escritura atómica**: `settings.json`, la topología, `sessions.json`, los packs de comandos, las notas `.txt` y el historial de comandos y destinos recientes se guardan con `seal::write_atomic`, igual que la bóveda y las notas protegidas: temporal único por escritura (`<archivo>.<aleatorio>.tmp`), fsync del archivo, rename y fsync de la carpeta, permisos 600 en Unix. Dos guardados simultáneos no se pisan y un corte de energía deja el archivo anterior o el nuevo completos. Al iniciar, un hilo aparte borra los temporales huérfanos (corte entre crear y renombrar) que calcen exactamente `<archivo>.<16 hex>.tmp` y tengan más de 1 hora, solo en la carpeta de datos, `notes` y `command-packs` (sin subcarpetas); otros `.tmp` no se tocan. Los formatos y nombres de archivo no cambian.
+
+### Control de flujo de la salida
+
+Protege a xterm mientras el usuario mira la terminal. xterm procesa entre 5 y 65 MB/s según el resaltado y descarta en silencio lo que pasa de 50 MB en cola. Implementación: `Flow` y `Sink` en `src-tauri/src/connection.rs`; `OutputQueue` y `ackBatcher` en `src/lib/outputAck.ts`. Pruebas: `cargo test flow_` y `node scripts/tests/outputQueue.test.mjs`.
+
+- **Confirmaciones.** La interfaz confirma con `ack_data`, en lotes de 256 KB, los bytes que xterm ya procesó.
+- **Pausa.** Con más de 2 MB enviados y sin confirmar, el hilo lector deja de leer la conexión hasta bajar de 512 KB. Lo no leído queda en el búfer de la PTY, en la ventana TCP o en la del canal SSH, y el equipo se frena solo.
+- **Qué se pausa.** Solo PTY (terminal local, SSH y SCP) y Telnet/TCP crudo, y solo si se cumplen tres condiciones:
+  - La conexión se ve: pestaña visible y ventana a la vista. La interfaz lo avisa con `flow_visible` al cambiar de pestaña y con `visibilitychange` del documento.
+  - No hay un suscriptor del espejo en curso (`Tap`): comando MCP, script Python, CLI Lab o trabajos de equipo (`device_run`).
+  - La interfaz responde.
+- **Qué no se pausa nunca.** Serial, porque sin control de extremo a extremo lo que no se lee se pierde en el puerto. Tampoco el log, el espejo (scripts, MCP), las alertas ni el autocompletado: reciben cada fragmento al leerlo, antes de cualquier pausa.
+- **Plazos.** Una pausa dura a lo más 1 s desde que empieza; las confirmaciones no la renuevan.
+  - Si vence sin ninguna confirmación, la interfaz se da por no disponible (recargada, colgada o canal huérfano) y no se vuelve a pausar hasta la próxima confirmación.
+  - Lo pendiente al vencer queda como deuda: las confirmaciones tardías la pagan antes de dar crédito para datos nuevos.
+- **Tope hacia la interfaz.** Con 16 MB enviados y sin confirmar (atraso real, sin descontar la deuda), lo que sigue se omite solo para la pantalla. Ocurre con la ventana oculta o el webview suspendido y salida continua.
+  - Al volver a la mitad del tope, o al cerrar, la terminal muestra «… salida omitida en pantalla: N MB», con «; está completa en el log» si el log está activo.
+  - Con la ventana oculta, el log, el espejo y MCP reciben todo al ritmo del equipo.
+- **Cola de la interfaz.** Entre el canal y el resaltado, `OutputQueue` entrega a xterm por tramos (2 MB en vuelo), según el callback de `write`.
+  - Si pasa de 32 MB, omite lo más antiguo hasta la mitad con la misma marca y lo confirma.
+  - Una ráfaga entregada de golpe (webview restaurado) nunca llega al descarte interno de xterm.
+  - El aviso de cierre y «Desconectado» se muestran detrás de lo que aún espera en la cola.
+- **`backgroundThrottling` de Tauri.** No se usa. Existe en la versión del lock (tauri 2.13, wry 0.58), pero solo tiene efecto en macOS 14+ e iOS 17+.
+  - Con el control de flujo actual, el log y MCP ya no dependen del ritmo del webview.
+  - Desactivarlo haría que el webview oculto procese la salida a ritmo completo.
+  - En reposo no hubo diferencia medible en una aproximación con Chromium (20 pestañas ocultas, 0,2-0,45 % de CPU en ambos casos). No se midió en la app.
+- **Cerrar una pestaña.** Al cerrarla, el backend suelta la pausa y termina el proceso o cierra el socket. Lo que el equipo ya envió y la app aún no leyó (búfer de la PTY, ventana TCP o del canal SSH) no llega al log.
+  - Antes del control de flujo pasaba lo mismo con lo que estaba en tránsito al terminar el proceso.
+  - La diferencia es de volumen: con la pestaña a la vista y la lectura en pausa, puede quedar sin leer hasta lo que quepa en esos búferes.
+  - Para conservar una salida larga completa en el log, espera a que termine antes de cerrar la pestaña.
 
 ### Organización del código de la interfaz
 

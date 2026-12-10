@@ -499,6 +499,12 @@ fn ack_data(id: String, bytes: u64, state: State<'_, AppState>) {
     state.conns.ack(&id, bytes)
 }
 
+/// La pestaña de la conexión se ve (o deja de verse): solo se pausa la lectura de la que se ve.
+#[tauri::command(async)]
+fn flow_visible(id: String, visible: bool, state: State<'_, AppState>) {
+    state.conns.set_visible(&id, visible)
+}
+
 #[tauri::command(async)]
 fn resize(id: String, cols: u16, rows: u16, state: State<'_, AppState>) -> Result<(), String> {
     state.conns.resize(&id, cols, rows)
@@ -1557,6 +1563,7 @@ pub fn run() {
             connect,
             write,
             ack_data,
+            flow_visible,
             resize,
             disconnect,
             send_break,

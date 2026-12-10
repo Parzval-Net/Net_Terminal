@@ -14,7 +14,7 @@ import { fontStack } from "../lib/theme";
 import { Settings, logOptions } from "../lib/settings";
 import { setLogging } from "../lib/api";
 import { writeConn } from "../lib/connWrite";
-import { ackBatcher } from "../lib/outputAck";
+import { OutputQueue, ackBatcher } from "../lib/outputAck";
 import { type NoRetry, hostKeyMessage, lastExit, noRetryReason } from "../lib/reconnect";
 import { alertHighlights } from "../lib/alerts";
 import { StreamHighlighter, compile, effectiveRules } from "../lib/highlight";
@@ -361,6 +361,9 @@ export const TerminalView = memo(function TerminalView({ id, session, active, vi
       () => compiledRef.current,
       () => term.buffer.active.type === "alternate",
     );
+    // Entre el canal y el resaltado: escribe por tramos y nunca deja que xterm descarte en silencio
+    // (ver lib/outputAck). Una sola cola por pestaña, para que el orden se mantenga entre reconexiones.
+    const out = new OutputQueue((text, done) => hl.push(text, done), () => !!logPathRef.current);
 
     const setStatus = (s: ConnStatus) => {
       statusRef.current = s;
@@ -525,7 +528,8 @@ export const TerminalView = memo(function TerminalView({ id, session, active, vi
       const acks = ackBatcher((bytes) => void invoke("ack_data", { id: connId, bytes }).catch(() => {}));
       onData.onmessage = (buf) => {
         if (connIdRef.current !== connId) return;
-        if (typeof buf === "string") return onExit(buf);
+        // El cierre se muestra detrás de la salida que aún espera en la cola.
+        if (typeof buf === "string") return out.then(() => connIdRef.current === connId && onExit(buf));
         lastDataAt = Date.now();
         const size = buf.byteLength;
         const text = decoder.decode(new Uint8Array(buf), { stream: true });
@@ -535,7 +539,7 @@ export const TerminalView = memo(function TerminalView({ id, session, active, vi
           if (PROMPT.test(t) && !CREDENTIALS.test(t)) established = true;
         }
         if (tracking()) tracker.output(text, cleanTail);
-        hl.push(text, () => acks.add(size));
+        out.push(text, size, acks.add);
         // Solo cuenta como salida nueva el texto visible: keepalives, movimientos de cursor o un prompt
         // que se redibuja no marcan la pestaña.
         if (!activeRef.current && !notifiedRef.current && hasVisibleText(text)) {
@@ -627,6 +631,8 @@ export const TerminalView = memo(function TerminalView({ id, session, active, vi
         }
         // Un cambio de tamaño mientras conectaba no llegó (la conexión aún no existía): se reenvía.
         if (term.cols !== cols || term.rows !== rows) invoke("resize", { id: connId, cols: term.cols, rows: term.rows }).catch(() => {});
+        // Control de flujo: el backend solo pausa la lectura de la conexión que se ve.
+        if (!activeRef.current || document.hidden) invoke("flow_visible", { id: connId, visible: false }).catch(() => {});
         if (statusRef.current === "connecting") {
           setStatus("connected");
           connectedAt = Date.now();
@@ -662,9 +668,11 @@ export const TerminalView = memo(function TerminalView({ id, session, active, vi
       cancelRetry();
       if (statusRef.current === "closed") return;
       invoke("disconnect", { id: connIdRef.current }).catch(() => {});
-      hl.flush();
       setStatus("closed");
-      term.write(`\r\n${dim("── Desconectado. Presiona Enter para reconectar ──")}\r\n`);
+      out.then(() => {
+        hl.flush();
+        term.write(`\r\n${dim("── Desconectado. Presiona Enter para reconectar ──")}\r\n`);
+      });
     };
 
     // ---------- Sugerencias de comandos ----------
@@ -1346,6 +1354,7 @@ export const TerminalView = memo(function TerminalView({ id, session, active, vi
       unlockResolve.current?.(false);
       releaseChannels();
       cancelRetry();
+      out.dispose();
       hl.dispose();
       if (lineRun) lineRun.stop = true;
       window.clearTimeout(flashTimer);
@@ -1451,6 +1460,18 @@ export const TerminalView = memo(function TerminalView({ id, session, active, vi
     });
     return () => cancelAnimationFrame(frame);
   }, [active]);
+  // Control de flujo (src-tauri/src/connection.rs, `Flow`): el backend solo pausa la lectura de la
+  // conexión que se ve. Con la pestaña detrás de otra o la ventana oculta o minimizada lee al ritmo del
+  // equipo, para que el log, las alertas, los scripts y MCP no queden al ritmo de un webview oculto.
+  useEffect(() => {
+    const send = () => {
+      const conn = connIdRef.current;
+      if (conn) invoke("flow_visible", { id: conn, visible: visible && !document.hidden }).catch(() => {});
+    };
+    send();
+    document.addEventListener("visibilitychange", send);
+    return () => document.removeEventListener("visibilitychange", send);
+  }, [visible]);
   // Un diálogo de la pestaña no sobrevive a que deje de verse (cambio de pestaña con el teclado): su trampa de foco
   // quedaría activa sin que se vea. Un pegado pendiente se cancela: no se escribe nada.
   useEffect(() => {
