@@ -22,7 +22,7 @@ export const hopCloseNote = (names: string[]): string =>
  * pestaña de vuelta en su origen. Ante la duda queda marcada (falla cerrado).
  */
 const hopTabs = new Set<string>();
-export const HOP_TAB_NOTE = "Esa pestaña pasó por un salto de Topología: descubre desde Herramientas › Topología, que conoce su ruta.";
+export const HOP_TAB_NOTE = "Esa pestaña pasó por un salto de Topología y puede estar en otro equipo: úsala desde Herramientas › Topología, que conoce su ruta.";
 export const markHopTab = (tabId: string) => {
   hopTabs.add(tabId);
 };

@@ -47,7 +47,7 @@ import type { HopRun, KeyAsk } from "./topoTypes";
 const HOP_BUSY = "Esa pestaña tiene un salto en curso: espera a que llegue o falle.";
 const DISCOVERING = "Esa pestaña está descubriendo vecinos: espera a que termine.";
 const NOT_AT_PROMPT = "La pestaña no está en su prompt (login, contraseña, paginador o un comando en curso): termina ahí primero.";
-const HOP_ROUTE_AGENT = "Esa pestaña está en un equipo alcanzado por un salto de Topología: descubre desde Herramientas › Topología, que conoce su ruta.";
+const HOP_ROUTE_AGENT = "Esa pestaña está en un equipo alcanzado por un salto de Topología: úsala desde Herramientas › Topología, que conoce su ruta.";
 
 /**
  * Saltos entre equipos y "Abrir terminal": la ruta de cada pestaña, las credenciales guardadas de los

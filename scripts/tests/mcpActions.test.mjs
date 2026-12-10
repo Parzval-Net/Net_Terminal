@@ -102,6 +102,19 @@ sw-a#`;
   H.syncHopTabs({ tab1: { steps: [{ name: "sw-b" }] } });
   assert.ok(H.isHopTab("tab1"));
   H.syncHopTabs({ tab1: { steps: [] } });
+  // N2: también un procedimiento (antes del diálogo y al tomar la pestaña tras aprobar).
+  H.markHopTab("tab1");
+  const VL = "show clock\n";
+  assert.match(A.labPrepare(ctx(), { connection_id: "c1", text: VL, values: {} }).error, /salto/);
+  assert.match(A.tabClaim(ctx(), { connection_id: "c1", token: "t-lab-salto", purpose: "lab" }).error, /salto/);
+  assert.ok(!L.labOwns("tab1"), "falla cerrado: no se toma");
+  H.syncHopTabs({ tab1: { steps: [] } });
+  // Un salto que empieza mientras el usuario decide (Topología montada) también rechaza la toma.
+  H.setTopoTabGuard((id) => (id === "tab1" ? "Hay un salto en curso en esa pestaña" : undefined));
+  assert.match(A.tabClaim(ctx(), { connection_id: "c1", token: "t-lab-curso", purpose: "lab" }).error, /salto/);
+  H.setTopoTabGuard(null);
+  assert.equal(A.tabClaim(ctx(), { connection_id: "c1", token: "t-lab-ok", purpose: "lab" }), true);
+  L.releaseClaim("t-lab-ok");
   // Un CLI Lab (u otra acción de agente) en la pestaña también la rechaza.
   assert.equal(L.claimTab("t-lab", "tab1"), undefined);
   assert.match(A.topologyPlan(ctx(), { connection_id: "c1" }).error, /CLI Lab/);

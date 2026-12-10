@@ -1741,10 +1741,11 @@ impl Drop for TabClaim<'_> {
 fn claim_tab<'a>(ctx: &Ctx, host: &'a dyn Host, tool: &str, info: &ConnInfo, purpose: &str) -> Result<TabClaim<'a>, String> {
     let token: String = crate::seal::random::<16>().iter().map(|b| format!("{b:02x}")).collect();
     let claim = TabClaim { host, token };
-    let reply = host.query_ui("tab_claim", json!({ "connection_id": info.id, "token": claim.token, "purpose": purpose }));
-    let err = match reply {
-        None => Some("La interfaz no respondió al tomar la pestaña: no se envió nada".to_string()),
-        Some(v) => ui_error(&v).or_else(|| (v != Value::Bool(true)).then(|| "La interfaz no tomó la pestaña: no se envió nada".to_string())),
+    // Un script que empezó en la pestaña mientras el usuario decidía: no se mezclan las líneas.
+    let err = if host.busy(&info.id) {
+        Some(format!("{} No se envió nada.", crate::scripts::BUSY))
+    } else {
+        claim_reply(host.query_ui("tab_claim", json!({ "connection_id": info.id, "token": claim.token, "purpose": purpose })))
     };
     match err {
         None => Ok(claim),
@@ -1753,6 +1754,14 @@ fn claim_tab<'a>(ctx: &Ctx, host: &'a dyn Host, tool: &str, info: &ConnInfo, pur
             audit(ctx, host, tool, Some(&info.id), Some(&info.name), Some(&format!("no se envió: {e}")), None, "no_enviado");
             Err(e)
         }
+    }
+}
+
+/// Respuesta de la interfaz a `tab_claim`: None si tomó la pestaña; el motivo si no (o no respondió).
+fn claim_reply(reply: Option<Value>) -> Option<String> {
+    match reply {
+        None => Some("La interfaz no respondió al tomar la pestaña: no se envió nada".to_string()),
+        Some(v) => ui_error(&v).or_else(|| (v != Value::Bool(true)).then(|| "La interfaz no tomó la pestaña: no se envió nada".to_string())),
     }
 }
 
@@ -2274,6 +2283,8 @@ pub(crate) mod testhost {
         pub ui_bad_line: bool,
         /// Respuesta de la interfaz a `tab_claim`: None toma la pestaña; Some("") no responde; otro texto es el error.
         pub claim: Option<&'static str>,
+        /// Un script empieza en la pestaña en cuanto el usuario responde el diálogo.
+        pub script_on_ask: bool,
     }
 
     /// Interfaz simulada de CLI Lab: líneas sin comentarios, plantillas {{x}} y variables secretas
@@ -2389,6 +2400,7 @@ pub(crate) mod testhost {
                 topo_off: false,
                 ui_bad_line: false,
                 claim: None,
+                script_on_ask: false,
             }
         }
     }
@@ -2410,7 +2422,7 @@ pub(crate) mod testhost {
             self.history.get(id).map(|h| cap_tail(h, max))
         }
         fn busy(&self, id: &str) -> bool {
-            self.busy.iter().any(|b| b == id)
+            self.busy.iter().any(|b| b == id) || (self.script_on_ask && !self.asked.lock().unwrap().is_empty())
         }
         fn unapproved_ok(&self) -> bool {
             let mut n = self.unapproved_left.lock().unwrap();
@@ -3759,6 +3771,16 @@ mod tests {
     /// por cualquier camino (también si la interfaz rechaza la toma o no responde); sin toma no se envía nada.
     #[test]
     fn actions_claim_the_tab_after_approval_and_release_it_by_token() {
+        // N2: un script que empieza mientras el usuario decide se revisa de nuevo al tomar la pestaña.
+        for (tool, args) in [(LAB_TOOL, vlan_args(json!({}))), (DISCOVER_TOOL, json!({ "connection_id": "t1#1" }))] {
+            let mut h = FakeHost::new();
+            h.script_on_ask = true;
+            let e = call_err(&acts(), &h, tool, args);
+            assert!(e.contains("No se envió nada"), "{tool}: {e}");
+            assert!(h.sent.lock().unwrap().is_empty(), "{tool}");
+            assert_eq!(queried(&h, "tab_claim"), 0, "{tool}: ni siquiera se pide la toma");
+            assert_eq!(h.audits.lock().unwrap().last().unwrap()["decision"], "no_enviado");
+        }
         let tokens = |h: &FakeHost, kind: &str| -> Vec<String> {
             h.queries.lock().unwrap().iter().filter(|(k, _)| k == kind).map(|(_, a)| a["token"].as_str().unwrap().to_string()).collect()
         };
