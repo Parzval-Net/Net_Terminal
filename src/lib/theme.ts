@@ -158,13 +158,15 @@ export const presets: TermPreset[] = [
     ]),
   },
   {
-    // https://github.com/alacritty/alacritty-theme (themes/monokai.toml), paleta clásica de monokai.nl
+    // Paleta propia de NetTerminal: fondo pardo oscuro y colores cálidos saturados, con contraste AA (4,5:1)
+    // en el texto y en los ANSI de color. Conserva el id "monokai" (el preset al que reemplaza, cuya
+    // paleta no tiene licencia verificable) para que quien lo tenía elegido no pierda su ajuste.
     id: "monokai",
-    name: "Monokai",
+    name: "Cálido oscuro",
     dark: true,
-    theme: t("#272822", "#f8f8f2", "#f8f8f0", "#49483e", [
-      "#272822", "#f92672", "#a6e22e", "#f4bf75", "#66d9ef", "#ae81ff", "#a1efe4", "#f8f8f2",
-      "#75715e", "#f92672", "#a6e22e", "#f4bf75", "#66d9ef", "#ae81ff", "#a1efe4", "#f9f8f5",
+    theme: t("#26231e", "#f2ede1", "#f5e6c8", "#4a4337", [
+      "#3a352d", "#f2607a", "#a8d65a", "#eec07a", "#5fc9e0", "#b994f5", "#8fe0d0", "#e8e2d4",
+      "#968e7a", "#ff7d93", "#bfe57a", "#f7d397", "#85d7ea", "#cdb0f8", "#aeeadf", "#faf7ef",
     ]),
   },
   {

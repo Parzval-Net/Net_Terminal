@@ -191,8 +191,54 @@ const throwsImport = (text, re, label) => assert.throws(() => I.importSchemes(te
   fast("comentarios /* sin cerrar", () => I.importSchemes("/*".repeat(N / 2)));
 }
 
+// ReDoS por línea: cada línea al tope de largo con la forma que más retroceso provoca en cada formato
+// (espacios que compiten entre valor y comentario, separadores de línea Unicode que `.` no cruza,
+// comillas sin cerrar, `#` sin color). 250 KB deben analizarse en < 500 ms (con reintentos ante carga).
+{
+  const { fastEnough } = await import("./timing.mjs");
+  const run = (text) => () => {
+    try {
+      I.importSchemes(text, "x");
+    } catch (e) {
+      assert.ok(e instanceof I.SchemeImportError, `error inesperado ${e}`);
+    }
+  };
+  const fill = (line) => (line + "\n").repeat(Math.floor((I.MAX_IMPORT_BYTES - 64) / (line.length + 1)));
+  const pad = (head, tail = "", n = 499) => head + " ".repeat(Math.max(0, n - head.length - tail.length)) + tail;
+  const cases = [
+    ["base16: espacios y # con U+2028", "base05: \"ffffff\"\n" + fill(pad("base00:", "#\u2028"))],
+    ["base16: espacios y U+2028 sin #", "base05: \"ffffff\"\n" + fill(pad("base00: a", "\u2028"))],
+    ["base16: comilla sin cerrar", "base05: \"ffffff\"\n" + fill(pad('base00: "', "\u2028"))],
+    ["base16: color y espacios", "base05: \"ffffff\"\n" + fill(pad("base00: #101820", "x\u2028"))],
+    ["base16: nombre con espacios", "base00: 101820\nbase05: ffffff\n" + fill(pad("scheme: a b", "#\u2028"))],
+    ["Xresources: espacios antes de :", fill(pad("*.color0", "x"))],
+    ["Xresources: valor y espacios", fill(pad("*.color0: #000000", "x\u2028"))],
+    ["Xresources: muchos componentes", fill("*." + "a.".repeat(248))],
+    ["Xresources: #define largo", fill(pad("#define a", "b c"))],
+    ["iTerm2: etiquetas largas", "<plist>" + fill("<" + "a ".repeat(248) + ">")],
+    ["Windows Terminal: comas y espacios", "[" + fill("," + " ".repeat(498))],
+  ];
+  for (const [label, text] of cases) {
+    assert.ok(text.length <= I.MAX_IMPORT_BYTES, label);
+    fastEnough(label, 500, run(text));
+  }
+}
+
 // ---------- Validador estricto ----------
 {
+  // Alfa solo en la selección: en el texto, el fondo, el cursor o los ANSI se quita en vez de dejar la
+  // terminal ilegible (y sin rechazar el esquema completo).
+  const al = K.validScheme({ id: "alfa-1", name: "Alfa", theme: { background: "#10182080", foreground: "#ffffff00", red: "#e5707a00", cursor: "#ffffff10", selectionBackground: "#2a3c5280" } });
+  assert.ok(al, "el esquema se acepta");
+  assert.equal(al.theme.foreground, "#ffffff", "sin alfa en el texto");
+  assert.equal(al.theme.background, "#101820", "sin alfa en el fondo");
+  assert.equal(al.theme.red, "#e5707a", "sin alfa en ANSI");
+  assert.equal(al.theme.cursor, "#ffffff", "sin alfa en el cursor");
+  assert.equal(al.theme.selectionBackground, "#2a3c5280", "la selección conserva el alfa");
+  const wt = I.importSchemes(JSON.stringify({ name: "Con alfa", background: "#101820", foreground: "#d5dbe300", selectionBackground: "#ffffff40" }), "x");
+  assert.equal(wt.schemes[0].theme.foreground, "#d5dbe3", "importación: alfa quitado del texto");
+  assert.equal(wt.schemes[0].theme.selectionBackground, "#ffffff40", "importación: selección con alfa");
+
   const ok = { id: "mio-1", name: "  Mi  esquema  ", dark: true, theme: { background: "#101820", foreground: "#D5DBE3", red: "#E5707A", selectionBackground: "#2a3c5280" } };
   const v = K.validScheme(ok);
   assert.ok(v);

@@ -1,4 +1,4 @@
-import { useDeferredValue, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { save } from "@tauri-apps/plugin-dialog";
 import { createPortal } from "react-dom";
@@ -279,28 +279,37 @@ function NameDialog({ title, initial, onSubmit, onCancel }: { title: string; ini
 /** Importar un esquema desde un archivo o desde texto pegado (iTerm2, Windows Terminal, Xresources, base16). */
 function SchemeImportDialog({ room, onImport, onClose }: { room: number; onImport: (r: ImportResult) => void; onClose: () => void }) {
   const modal = useModal({ onClose });
-  const [text, setText] = useState("");
-  const [hint, setHint] = useState("");
+  // Texto y nombre del archivo cambian juntos (un solo análisis por cambio) y el análisis espera a que
+  // se deje de escribir: no se reanaliza el texto completo con cada tecla.
+  const [src, setSrc] = useState({ text: "", hint: "" });
+  const { text, hint } = src;
+  const [settled, setSettled] = useState(src);
+  useEffect(() => {
+    if (settled === src) return;
+    const t = setTimeout(() => setSettled(src), src.text.length > 4096 ? 300 : 150);
+    return () => clearTimeout(t);
+  }, [src, settled]);
   const [fileError, setFileError] = useState("");
   const fileRef = useRef<HTMLInputElement>(null);
   const helpId = useId();
-  const deferred = useDeferredValue(text);
   const parsed = useMemo(() => {
-    if (!deferred.trim()) return null;
+    if (!settled.text.trim()) return null;
     try {
-      return { r: importSchemes(deferred, hint) as ImportResult, error: "" };
+      return { r: importSchemes(settled.text, settled.hint) as ImportResult, error: "" };
     } catch (e) {
       return { r: null, error: e instanceof SchemeImportError ? e.message : "No se pudo leer el texto" };
     }
-  }, [deferred, hint]);
+  }, [settled]);
+  const pending = settled !== src;
 
   const pickFile = async (f: File | undefined) => {
     setFileError("");
     if (!f) return;
     if (f.size > MAX_IMPORT_BYTES) return setFileError(`El archivo pesa más de ${MAX_IMPORT_BYTES / 1024} KB: no parece un esquema de color`);
-    setHint(f.name);
-    setText(await f.text().catch(() => ""));
+    const body = await f.text().catch(() => "");
+    setSrc({ text: body, hint: f.name });
   };
+  // Mientras se escribe se sigue viendo el último análisis; Importar espera al del texto actual.
   const r = parsed?.r ?? null;
   const count = r ? Math.min(r.schemes.length, room) : 0;
 
@@ -327,10 +336,7 @@ function SchemeImportDialog({ room, onImport, onClose }: { room: number; onImpor
             placeholder="Pega aquí el contenido del archivo"
             spellCheck={false}
             value={text}
-            onChange={(e) => {
-              setText(e.target.value);
-              setHint("");
-            }}
+            onChange={(e) => setSrc({ text: e.target.value, hint: "" })}
           />
           {parsed?.error && <p role="alert" className="text-[11.5px] text-danger">{parsed.error}</p>}
           {r && (
@@ -364,8 +370,8 @@ function SchemeImportDialog({ room, onImport, onClose }: { room: number; onImpor
           </button>
           <button
             type="button"
-            disabled={!r || count === 0}
-            onClick={() => r && onImport(r)}
+            disabled={pending || !r || count === 0}
+            onClick={() => !pending && r && onImport(r)}
             className="px-3.5 h-8 rounded-md bg-accent text-accent-fg font-medium hover:opacity-90 disabled:opacity-40"
           >
             {count > 0 ? `Importar ${plural(count, "esquema", "esquemas")}` : "Importar"}

@@ -106,6 +106,7 @@ Las capturas usan datos ficticios.
 - **Serial en Linux**: tu usuario debe estar en el grupo `dialout` (o `uucp`).
 - **macOS**: requiere macOS 13.3 (Ventura) o superior. La interfaz usa expresiones regulares con lookbehind, que WebKit soporta desde Safari 16.4; en versiones anteriores la ventana quedaba en blanco, así que el sistema ahora avisa al abrir. La app no tiene firma de Apple; la primera vez se abre con clic derecho › Abrir.
 - **Funciones sensibles** (servidores TFTP, HTTP y FTP, traps SNMP, agentes de IA, algoritmos SSH legacy): apagadas hasta que tú las activas.
+- **Salir con sesiones activas**: cerrar la ventana o ⌘Q piden confirmación si hay sesiones conectadas, transferencias, servidores, monitoreo o scripts en curso. En macOS, «Salir» desde el Dock, cerrar sesión y apagar el equipo no la muestran (la capa de ventanas que usa la app no permite interceptarlos); los logs igual se graban antes de salir.
 
 ---
 
