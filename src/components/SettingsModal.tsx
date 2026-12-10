@@ -97,6 +97,24 @@ const FONTS = [
   "Hack",
 ];
 
+const WEIGHT_NAMES: Record<number, string> = { 100: "Muy fina", 200: "Extraligera", 300: "Ligera", 400: "Normal", 500: "Media", 600: "Seminegrita", 700: "Negrita", 800: "Extranegrita", 900: "Negra" };
+const WEIGHTS_NORMAL = [300, 400, 500, 600];
+const WEIGHTS_BOLD = [600, 700, 800, 900];
+
+/** Grosor de la fuente: pocas opciones con nombre; un valor fuera de la lista (p. ej. de un .ntx) se muestra tal cual. */
+function WeightSelect({ label, value, options, onChange }: { label: string; value: number; options: number[]; onChange: (v: number) => void }) {
+  const list = options.includes(value) ? options : [...options, value].sort((x, y) => x - y);
+  return (
+    <select className="field !w-40" aria-label={label} value={value} onChange={(e) => onChange(Number(e.target.value))}>
+      {list.map((w) => (
+        <option key={w} value={w}>
+          {WEIGHT_NAMES[w] ? `${WEIGHT_NAMES[w]} (${w})` : String(w)}
+        </option>
+      ))}
+    </select>
+  );
+}
+
 export function SettingsModal({
   settings: s,
   appDark,
@@ -340,6 +358,14 @@ export function SettingsModal({
                     />
                     <span className="w-10 text-right tabular-nums">{s.fontSize}px</span>
                   </div>
+                </Item>
+
+                <Item label="Grosor del texto">
+                  <WeightSelect label="Grosor del texto" value={s.fontWeight} options={WEIGHTS_NORMAL} onChange={(v) => onChange({ fontWeight: v })} />
+                </Item>
+
+                <Item label="Grosor de la negrita" hint="Si la fuente no tiene ese grosor, se usa el más cercano que tenga">
+                  <WeightSelect label="Grosor de la negrita" value={s.fontWeightBold} options={WEIGHTS_BOLD} onChange={(v) => onChange({ fontWeightBold: v })} />
                 </Item>
 
                 <Item label="Interlineado">

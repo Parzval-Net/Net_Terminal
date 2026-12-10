@@ -46,6 +46,9 @@ export interface Settings {
   terminalSchemes: TermPreset[];
   fontFamily: string;
   fontSize: number;
+  /** Grosor del texto normal y de la negrita (100..900; 400 y 700 equivalen a normal y bold de xterm). */
+  fontWeight: number;
+  fontWeightBold: number;
   lineHeight: number;
   cursorStyle: "block" | "bar" | "underline";
   cursorBlink: boolean;
@@ -178,6 +181,8 @@ export const defaultSettings: Settings = {
   terminalSchemes: [],
   fontFamily: "",
   fontSize: 13,
+  fontWeight: 400,
+  fontWeightBold: 700,
   lineHeight: 1.15,
   cursorStyle: "block",
   cursorBlink: true,

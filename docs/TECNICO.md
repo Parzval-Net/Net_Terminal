@@ -366,6 +366,7 @@ La llave de la bóveda se toma una sola vez para todo el flujo (`Credentials::ho
 | Validada | `scrollback` | Entero 1.000 a 100.000 (cada 1.000 líneas son unos 3 MB por pestaña) |
 | Validada | `sendLineDelay` | Entero 0 a 500 ms |
 | Validada | `fontSize`, `lineHeight` | 9 a 28; 1 a 2 |
+| Validada | `fontWeight`, `fontWeightBold` | Entero de 100 a 900 (por defecto 400 y 700, equivalentes a `normal` y `bold` de xterm) |
 | Validada | `appTheme`, `tabLayout`, `cursorStyle`, `suggestListKey`, `suggestColor`, `suggestStyle` | Lista de valores conocidos |
 | Validada | `terminalTheme`, `terminalThemeLight`, `terminalThemeDark`, `catalogVendor` | Identificador (letras, dígitos, `.`, `_`, `-`) |
 | Validada | `terminalSchemes` | Hasta 50 esquemas propios `{id, name, dark, theme}`: solo colores `#rrggbb` o `#rrggbbaa`, claves de color conocidas, id `^[\w.-]{1,64}$` distinto de los incluidos, nombre de hasta 40 caracteres sin controles; se combinan por id y el total se corta en 50 (`validScheme`, `src/lib/termSchemes.ts`) |

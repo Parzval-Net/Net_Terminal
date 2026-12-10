@@ -31,6 +31,17 @@ const ch = (imp) => B.settingsPatch(base, { sessions: [], folders: [], settings:
   assert.equal(S.mergeSettings({ terminalMinContrast: 7 }).terminalMinContrast, 7);
 }
 
+// ---------- 7. Grosor de la fuente ----------
+{
+  assert.equal(S.defaultSettings.fontWeight, 400, "400 = normal de xterm");
+  assert.equal(S.defaultSettings.fontWeightBold, 700, "700 = bold de xterm");
+  for (const k of ["fontWeight", "fontWeightBold"]) {
+    for (const v of [100, 300, 450, 900]) assert.deepEqual(ch({ [k]: v }), { [k]: v });
+    for (const v of [0, 99, 901, 1000, 400.5, "400", "bold", null, NaN, Infinity]) assert.deepEqual(ch({ [k]: v }), {}, `${k}: se rechaza ${v}`);
+    assert.equal(S.mergeSettings({ [k]: "bold" })[k], S.defaultSettings[k], "tipo distinto: vuelve al valor por defecto");
+  }
+}
+
 // ---------- 2. Zoom con Ctrl+rueda ----------
 {
   const W = await import("../../src/lib/wheelZoom.ts");

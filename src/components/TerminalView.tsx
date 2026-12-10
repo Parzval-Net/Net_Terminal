@@ -307,6 +307,8 @@ export const TerminalView = memo(function TerminalView({ id, session, active, vi
     const term = new Terminal({
       fontFamily: fontStack(settings.fontFamily),
       fontSize: settings.fontSize,
+      fontWeight: settings.fontWeight,
+      fontWeightBold: settings.fontWeightBold,
       lineHeight: settings.lineHeight,
       cursorStyle: settings.cursorStyle,
       cursorBlink: settings.cursorBlink,
@@ -1362,6 +1364,8 @@ export const TerminalView = memo(function TerminalView({ id, session, active, vi
     if (!term) return;
     term.options.fontFamily = fontStack(settings.fontFamily);
     term.options.fontSize = settings.fontSize;
+    term.options.fontWeight = settings.fontWeight;
+    term.options.fontWeightBold = settings.fontWeightBold;
     term.options.lineHeight = settings.lineHeight;
     term.options.cursorStyle = settings.cursorStyle;
     term.options.cursorBlink = settings.cursorBlink;
@@ -1371,6 +1375,8 @@ export const TerminalView = memo(function TerminalView({ id, session, active, vi
   }, [
     settings.fontFamily,
     settings.fontSize,
+    settings.fontWeight,
+    settings.fontWeightBold,
     settings.lineHeight,
     settings.cursorStyle,
     settings.cursorBlink,
