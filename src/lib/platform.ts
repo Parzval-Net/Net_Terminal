@@ -4,8 +4,8 @@ export const isMac = /Mac|iPhone|iPad/.test(navigator.userAgent);
  * Modificador de la app. En macOS es Cmd; en Windows/Linux es Ctrl+Shift para no
  * robarle a la terminal combinaciones como Ctrl+C, Ctrl+W o Ctrl+K.
  */
-export function isMod(e: KeyboardEvent): boolean {
-  return isMac ? e.metaKey && !e.ctrlKey : e.ctrlKey && e.shiftKey && !e.metaKey;
+export function isMod(e: KeyboardEvent, mac: boolean = isMac): boolean {
+  return mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && e.shiftKey && !e.metaKey;
 }
 
 export const modLabel = isMac ? "⌘" : "Ctrl+Shift+";
@@ -71,8 +71,11 @@ export type AppAction =
   | "zoomReset"
   | { tab: number };
 
-/** Traduce un evento de teclado a una acción de la app (o null si es para la terminal). */
-export function shortcutFor(e: KeyboardEvent): AppAction | null {
+/**
+ * Traduce un evento de teclado a una acción de la app (o null si es para la terminal). `mac` fija la plataforma
+ * (por defecto la actual): la hoja de atajos (shortcutSheet.ts) lo usa para recorrer las combinaciones.
+ */
+export function shortcutFor(e: KeyboardEvent, mac: boolean = isMac): AppAction | null {
   if (e.type !== "keydown") return null;
   const key = e.key.toLowerCase();
 
@@ -81,24 +84,24 @@ export function shortcutFor(e: KeyboardEvent): AppAction | null {
   // Zoom: Cmd + = - 0 en macOS; Ctrl+Shift en Windows/Linux para no capturar Ctrl+- (^_,
   // deshacer en readline/emacs) ni Ctrl+0, que la terminal sí usa. Se mira e.code porque con
   // Shift la tecla cambia de carácter según la distribución.
-  const zoomMod = isMac ? e.metaKey : e.ctrlKey && e.shiftKey && !e.altKey;
+  const zoomMod = mac ? e.metaKey : e.ctrlKey && e.shiftKey && !e.altKey;
   if (zoomMod && (e.code === "Equal" || e.code === "NumpadAdd" || key === "+")) return "zoomIn";
   if (zoomMod && (e.code === "Minus" || e.code === "NumpadSubtract")) return "zoomOut";
   if (zoomMod && (e.code === "Digit0" || e.code === "Numpad0")) return "zoomReset";
 
-  if (isMac && e.metaKey && /^[1-9]$/.test(key)) return { tab: Number(key) - 1 };
-  if ((isMac ? e.metaKey : e.ctrlKey) && key === ",") return "settings";
+  if (mac && e.metaKey && /^[1-9]$/.test(key)) return { tab: Number(key) - 1 };
+  if ((mac ? e.metaKey : e.ctrlKey) && key === ",") return "settings";
 
   // Cerrar todas las pestañas: ⌘⇧W en macOS. En Windows/Linux Ctrl+Shift+W ya es "cerrar
   // pestaña" (el modificador incluye Shift), así que se usa Ctrl+Shift+Alt+W. Va antes del
   // switch porque isMod no distingue el Shift ni el Alt extra.
   const w = key === "w" || e.code === "KeyW";
-  if (w && (isMac ? e.metaKey && e.shiftKey && !e.ctrlKey && !e.altKey : e.ctrlKey && e.shiftKey && e.altKey && !e.metaKey))
+  if (w && (mac ? e.metaKey && e.shiftKey && !e.ctrlKey && !e.altKey : e.ctrlKey && e.shiftKey && e.altKey && !e.metaKey))
     return "closeAll";
 
   // Modo foco (M): ⌘⇧M en macOS y Ctrl+Shift+M en Windows/Linux. Va antes de isMod, que en macOS
   // no distingue el Shift (⌘M minimizaría la ventana, por eso aquí se exige Shift).
-  const sh = isMac ? e.metaKey && e.shiftKey && !e.ctrlKey && !e.altKey : e.ctrlKey && e.shiftKey && !e.altKey && !e.metaKey;
+  const sh = mac ? e.metaKey && e.shiftKey && !e.ctrlKey && !e.altKey : e.ctrlKey && e.shiftKey && !e.altKey && !e.metaKey;
   if (sh && (key === "m" || e.code === "KeyM")) return "focusMode";
   // Resaltado y marcadores de la terminal: Shift explícito en todos los sistemas (⌘R y ⌘S sueltos no se toman).
   if (sh && (key === "r" || e.code === "KeyR")) return "highlight";
@@ -106,7 +109,7 @@ export function shortcutFor(e: KeyboardEvent): AppAction | null {
   if (sh && key === "arrowup") return "prevMark";
   if (sh && key === "arrowdown") return "nextMark";
 
-  if (!isMod(e)) return null;
+  if (!isMod(e, mac)) return null;
   switch (key) {
     case "k":
     case "p":

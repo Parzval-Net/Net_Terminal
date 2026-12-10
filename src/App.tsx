@@ -57,9 +57,10 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { ConnStatus, Session, Tab, TabState, historyKey, sessionTarget, tabTitle } from "./types";
 import { matchConnect, parseQuick, quickTarget } from "./lib/quickTarget";
-import { closeAllLabel, focusLabel, highlightLabel, historyLabel, isMac, localOsVendor, markHereLabel, modLabel, nextMarkLabel, prevMarkLabel } from "./lib/platform";
+import { closeAllLabel, focusLabel, highlightLabel, historyLabel, isMac, localOsVendor, markHereLabel, modLabel, nextMarkLabel, prevMarkLabel, zoomInLabel, zoomOutLabel, zoomResetLabel } from "./lib/platform";
 import { presets, resolvePreset, sessionPreset, useSystemDark } from "./lib/theme";
-import { clampZoom } from "./lib/wheelZoom";
+import { ZOOM_DEFAULT, clampZoom } from "./lib/wheelZoom";
+import { ShortcutSheet } from "./components/ShortcutSheet";
 import { DataNotices, Settings, logOptions, useSettings } from "./lib/settings";
 import { useAlerts } from "./lib/alerts";
 import { useUpdater } from "./lib/useUpdater";
@@ -216,6 +217,7 @@ function Workspace({
   /** `tabId`: la pestaña de conexión rápida que pasa a usar la sesión guardada. */
   const [modal, setModal] = useState<{ session?: Session; folder?: string; tabId?: string } | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [perfMeter, setPerfMeter] = useState(false);
   const [quickOpen, setQuickOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
@@ -1715,6 +1717,7 @@ function Workspace({
             mcpWindows={mcp.windows}
             onRevokeWindow={mcp.revoke}
             onRevokeWindows={mcp.revokeAll}
+            onShortcuts={() => setShortcutsOpen(true)}
             onChange={update}
             onClose={() => {
               setSettingsOpen(false);
@@ -1834,6 +1837,7 @@ function Workspace({
         </>
       )}
       {perfMeter && <PerfMeter onClose={() => setPerfMeter(false)} />}
+      {shortcutsOpen && <ShortcutSheet onClose={() => { setShortcutsOpen(false); activeCtrl()?.focus(); }} />}
       {paletteOpen && (
         <CommandPalette
           sessions={sessions}
@@ -1904,6 +1908,17 @@ function Workspace({
               detail: "Elige qué sesiones: XML compatible con SecureCRT o JSON",
               run: () => setExportFolder(""),
             },
+            { label: "Atajos de teclado", detail: "Hoja de solo lectura con todos los atajos de esta plataforma", run: () => setShortcutsOpen(true) },
+            { label: "Aumentar tamaño de fuente", detail: `Ahora ${settings.fontSize}px (máximo 28)`, shortcut: zoomInLabel, onlyWithQuery: true, run: () => h.zoomFont(1) },
+            { label: "Reducir tamaño de fuente", detail: `Ahora ${settings.fontSize}px (mínimo 9)`, shortcut: zoomOutLabel, onlyWithQuery: true, run: () => h.zoomFont(-1) },
+            { label: "Restablecer tamaño de fuente", detail: `Vuelve a ${ZOOM_DEFAULT}px`, shortcut: zoomResetLabel, onlyWithQuery: true, run: () => update({ fontSize: ZOOM_DEFAULT }) },
+            // Esquema global de la terminal (las sesiones con esquema propio conservan el suyo).
+            ...[{ id: "auto", name: "Automático" }, ...allPresets].map((p) => ({
+              label: `Esquema de terminal: ${p.name}`,
+              detail: settings.terminalTheme === p.id ? "Es el esquema actual" : p.id === "auto" ? "Sigue el modo claro u oscuro de la interfaz" : "Cambia el esquema de las pestañas sin esquema propio",
+              onlyWithQuery: true,
+              run: () => update({ terminalTheme: p.id }),
+            })),
             ...(tabs.length
               ? [
                   {

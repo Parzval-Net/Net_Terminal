@@ -42,6 +42,8 @@ interface Props {
   mcpWindows?: ConsultWindow[];
   onRevokeWindow?: (conn: string, clientKey: string) => void;
   onRevokeWindows?: () => void;
+  /** Abre la hoja de atajos (Acerca de). */
+  onShortcuts?: () => void;
   onChange: (patch: Partial<Settings>) => void;
   onClose: () => void;
 }
@@ -129,6 +131,7 @@ export function SettingsModal({
   mcpWindows,
   onRevokeWindow,
   onRevokeWindows,
+  onShortcuts,
   onChange,
   onClose,
 }: Props) {
@@ -580,7 +583,7 @@ export function SettingsModal({
               </>
             )}
 
-            {section === "about" && <About settings={s} onChange={onChange} />}
+            {section === "about" && <About settings={s} onChange={onChange} onShortcuts={onShortcuts} />}
 
             {section === "credentials" && <CredentialSettings settings={s} onChange={onChange} />}
 
@@ -865,7 +868,7 @@ function UpdateSettings({ settings: s, onChange }: { settings: Settings; onChang
 }
 
 /** Acerca de: versión, autor, repositorio y el bloque de actualizaciones (misma información). */
-function About({ settings, onChange }: { settings: Settings; onChange: (p: Partial<Settings>) => void }) {
+function About({ settings, onChange, onShortcuts }: { settings: Settings; onChange: (p: Partial<Settings>) => void; onShortcuts?: () => void }) {
   const [version, setVersion] = useState("");
   const [repo, setRepo] = useState("");
   useEffect(() => {
@@ -891,6 +894,13 @@ function About({ settings, onChange }: { settings: Settings; onChange: (p: Parti
         </button>
       )}
     </div>
+    {onShortcuts && (
+      <Item label="Atajos de teclado" hint="Hoja de solo lectura con los atajos de esta plataforma. También en la paleta (buscar «atajos»)">
+        <button onClick={onShortcuts} className="px-3 h-7 rounded-md border border-line hover:bg-hover text-[12px]">
+          Ver atajos
+        </button>
+      </Item>
+    )}
     <UpdateSettings settings={settings} onChange={onChange} />
     </div>
   );

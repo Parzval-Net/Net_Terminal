@@ -140,9 +140,11 @@ Construido con [Tauri 2](https://tauri.app) (backend en Rust) y xterm.js. Usa el
 | Modo foco (solo pestañas y terminal) | ⌘⇧M | Ctrl+Shift+M |
 | Historial de comandos enviados | ⌘Y | Ctrl+Shift+Y |
 | Cambiar de pestaña | Ctrl+Tab · ⌘1…9 | Ctrl+Tab |
-| Zoom | ⌘+ ⌘- ⌘0 | Ctrl+Shift++ Ctrl+Shift+- Ctrl+Shift+0 |
+| Zoom (aumentar / reducir / restablecer; también Ctrl+rueda, ⌘+rueda en macOS) | ⌘+ ⌘- ⌘0 | Ctrl+Shift+Más, Ctrl+Shift+Menos, Ctrl+Shift+0 |
 | Copiar / pegar | ⌘C / ⌘V | Ctrl+Shift+C / Ctrl+Shift+V |
 | Sugerencias: aceptar / una palabra / descartar / abrir la lista | Tab o → / ⌥→ / Esc / Ctrl+. | Tab o → / Ctrl+→ / Esc / Ctrl+. |
+
+La hoja **Atajos de teclado** (paleta ⌘K › «Atajos», o Ajustes › Acerca de) es de solo lectura y se genera desde `shortcutFor`: `src/lib/shortcutSheet.ts` recorre teclas y modificadores, pasa cada combinación por la misma función que atiende el teclado y agrupa el resultado por acción, así no puede diferir de lo que hace la app (la prueba `shortcutSheet.test.mjs` lo comprueba para macOS y Windows/Linux). La paleta también cambia el esquema de terminal global («Esquema de terminal: …») y el tamaño de fuente (aumentar, reducir, restablecer); esas acciones aparecen al escribir.
 
 En Windows/Linux los atajos usan Ctrl+Shift para no interferir con Ctrl+C, Ctrl+W, etc. dentro de la terminal.
 

@@ -13,6 +13,8 @@ export interface PaletteAction {
   shortcut?: string;
   /** Acción que corta conexiones o cierra pestañas: ícono y color de peligro (forma además de color). */
   danger?: boolean;
+  /** Solo aparece al escribir (acciones numerosas, como cada esquema de color): sin texto no llenan la lista. */
+  onlyWithQuery?: boolean;
   run: () => void;
 }
 
@@ -55,7 +57,7 @@ export function CommandPalette({ sessions, onClose, onOpen, actions = [] }: Prop
     // Con texto, las acciones que coinciden van primero; sin texto, al final de la lista.
     const words = fold(q).split(/\s+/).filter(Boolean);
     const acts = actions
-      .filter((a) => words.every((w) => fold(a.label).includes(w)))
+      .filter((a) => (!a.onlyWithQuery || words.length > 0) && words.every((w) => fold(a.label).includes(w)))
       .map((action) => ({ group: "action" as const, action }));
     const recents = q
       ? []

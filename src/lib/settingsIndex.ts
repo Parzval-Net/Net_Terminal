@@ -85,6 +85,8 @@ export const SETTING_ENTRIES: SettingEntry[] = [
   { section: "ai", label: "Ventana de consultas", keywords: "mcp aprobación duración" },
   { section: "ai", label: "Registro de auditoría", keywords: "mcp" },
   { section: "ai", label: "Puerto", keywords: "mcp servidor" },
+  // Acerca de
+  { section: "about", label: "Atajos de teclado", keywords: "hoja ayuda teclas combinaciones shortcuts" },
 ];
 
 /** Minúsculas y sin tildes: «tamano» encuentra «Tamaño». */
