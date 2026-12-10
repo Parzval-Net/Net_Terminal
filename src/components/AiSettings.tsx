@@ -155,6 +155,20 @@ export function AiSettings({ settings: s, status, sessions = [], windows = [], o
         <Switch checked={s.mcpReadOnly} onChange={(v) => onChange({ mcpReadOnly: v })} />
       </Row>
 
+      <Row
+        label="Acciones de agentes"
+        hint="Descubrir vecinos para Topología, ejecutar procedimientos guardados de CLI Lab y crear o ampliar notas. Siempre con aprobación"
+      >
+        <Switch checked={s.mcpActions} onChange={(v) => onChange({ mcpActions: v })} />
+      </Row>
+      {s.mcpActions && (
+        <p className="-mt-2 text-[11.5px] text-muted">
+          Se pide aprobación aunque «Aprobar cada comando» esté apagado. Los procedimientos y las notas requieren «Notas sin
+          protección»; un agente nunca crea ni modifica procedimientos, nunca toca notas protegidas ni salta a otros equipos. En solo
+          lectura estas acciones no existen.
+        </p>
+      )}
+
       <Row label="Sesiones visibles para agentes" hint="Qué conexiones y sesiones guardadas puede ver y usar un agente">
         <Segmented
           value={s.mcpVisibility}

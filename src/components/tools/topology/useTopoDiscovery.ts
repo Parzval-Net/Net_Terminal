@@ -2,10 +2,10 @@ import { Dispatch, MutableRefObject, SetStateAction, useRef, useState } from "re
 import { invoke } from "@tauri-apps/api/core";
 import { runOnDeviceResult } from "../../../lib/deviceRun";
 import { plural } from "../../../lib/plural";
-import { commandReader, pagerOffOnHop, partialNote } from "../../../lib/topoRun";
+import { commandReader, discoveryMerge, newlyStale, pagerOffOnHop, partialNote } from "../../../lib/topoRun";
 import { CameFrom, TabRoute, discoveryIdentity, newCameFrom, routeHere, routePosition, vendorOfPlatform } from "../../../lib/hopTab";
 import { SnmpProfile, targetParams } from "../../../lib/snmp";
-import { TopoScope, scopeNeighbors } from "../../../lib/topoInsights";
+import { TopoScope } from "../../../lib/topoInsights";
 import {
   ARP_FALLBACK,
   LLDP_V2_FALLBACK,
@@ -35,16 +35,12 @@ import {
   Topology,
   buildMacPorts,
   completeProtos,
-  deviceNode,
   isCliError,
   isIpv4,
   isIpv6,
-  isStale,
   junosDetailCommand,
   knownAddrs,
   macPortsFromRows,
-  mergeNeighbors,
-  nameCollisions,
   nodeId,
   parseNeighbors,
   parseOwnAddresses,
@@ -134,7 +130,7 @@ export function useTopoDiscovery({
 
   /** Cuántos enlaces quedan como "no vistos" que antes no lo estaban. */
   const staleNote = (before: Topology, after: Topology) => {
-    const n = after.links.filter(isStale).length - before.links.filter(isStale).length;
+    const n = newlyStale(before, after);
     return n > 0
       ? `${plural(n, "enlace ya no se informa", "enlaces ya no se informan")}: ${n === 1 ? "queda" : "quedan"} en el mapa como no ${n === 1 ? "visto" : "vistos"} hasta que ${n === 1 ? "lo" : "los"} quites en "Requieren atención".`
       : "";
@@ -257,24 +253,21 @@ export function useTopoDiscovery({
       const before = topoRef.current;
       // El prompt puede no coincidir con el nombre que anunciaron los vecinos ("mx-edge-re0" y
       // "mx-edge.example.net"): si tiene su misma IP de gestión es ese equipo, no uno nuevo.
-      const known = deviceNode(before, name, ip);
-      const shown = known?.name ?? name;
-      const selfId = known?.id ?? nodeId(name);
-      const sc = scopeNeighbors(before, shown, [...neighbors, ...routing], scope);
+      // Solo de los protocolos leídos completos se da por retirado un enlace que el equipo dejó de
+      // informar; `seen` lleva todo lo leído, antes del alcance (un vecino descartado también ocupa su puerto).
+      // La misma fusión usa un agente de IA (topoRun.ts › discoveryMerge).
+      const m = discoveryMerge(before, { name, ip, neighbors, routing, ports, addrs, macs, complete: completeProtos(vendor, nbOuts) }, scope, Date.now());
+      const { known, shown, selfId, sc } = m;
       // Los equipos nuevos recuerdan desde dónde se descubrieron: saltar a ellos usa esa ruta más un paso.
       if (upto) {
         const fresh = newCameFrom({ ids: new Set(before.nodes.map((n) => n.id)), addrs: before.nodes.flatMap((n) => knownAddrs(n)) }, sc.kept, selfId, upto, cameFromRef.current);
         for (const [id, cf] of fresh) cameFromRef.current.set(id, cf);
         while (cameFromRef.current.size > 5000) cameFromRef.current.delete(cameFromRef.current.keys().next().value!);
       }
-      // Solo de los protocolos leídos completos se da por retirado un enlace que el equipo dejó de
-      // informar; `seen` lleva todo lo leído, antes del alcance (un vecino descartado también ocupa su puerto).
-      const opts = { complete: completeProtos(vendor, nbOuts), seen: neighbors, now: Date.now() };
-      const device = { name, ip, ports, addrs, macs };
-      onTopo((t) => mergeNeighbors(t, device, sc.kept, opts));
+      onTopo(m.apply);
       setSelected(selfId);
-      const stale = staleNote(before, mergeNeighbors(before, device, sc.kept, opts));
-      const collisions = nameCollisions(before, neighbors);
+      const stale = staleNote(before, m.after);
+      const collisions = m.collisions;
       const parts = [
         `${plural(neighbors.length, "vecino", "vecinos")} CDP/LLDP`,
         routingOn && ROUTING_COMMANDS[vendor].length ? `${routing.length} de ruteo` : "",
@@ -370,17 +363,14 @@ export function useTopoDiscovery({
       const before = topoRef.current;
       const ip = isIpv4(host) || isIpv6(host) ? host : undefined;
       // Mismo criterio que por consola: sysName puede no coincidir con el nombre que anunciaron los vecinos.
-      const known = deviceNode(before, name, ip);
-      const selfId = known?.id ?? nodeId(name);
-      const sc = scopeNeighbors(before, known?.name ?? name, [...d.neighbors, ...d.routing], scope);
-      const mergeOpts = { complete: d.complete, seen: d.neighbors, now: Date.now() };
-      const device = { name, ip, ports: d.ports, addrs: d.addrs, macs };
-      onTopo((t) => mergeNeighbors(t, device, sc.kept, mergeOpts));
+      const m = discoveryMerge(before, { name, ip, neighbors: d.neighbors, routing: d.routing, ports: d.ports, addrs: d.addrs, macs, complete: d.complete }, scope, Date.now());
+      const { known, selfId, sc } = m;
+      onTopo(m.apply);
       setSelected(selfId);
       // El índice de interfaces solo se guarda para el tráfico si ifName e ifDescr vinieron completas.
       if (d.ifIndexComplete) prime(selfId, p.id, d.ifIndex);
-      const stale = staleNote(before, mergeNeighbors(before, device, sc.kept, mergeOpts));
-      const collisions = nameCollisions(before, d.neighbors);
+      const stale = staleNote(before, m.after);
+      const collisions = m.collisions;
       if (collisions.length) d.notes.push(`${collisions.join("; ")}: se dibujan como un solo equipo`);
       const parts = [
         `${plural(d.neighbors.length, "vecino", "vecinos")} CDP/LLDP`,

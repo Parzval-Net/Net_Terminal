@@ -11,7 +11,7 @@ import { ConfirmDialog } from "./ConfirmDialog";
 import { fillTemplate, templateVars } from "./TemplateDialog";
 import { Compiled } from "../lib/highlight";
 import { Resolved, isBroadcastRunning, targetLabel, useBroadcastTarget, useWorkspace } from "../lib/broadcast";
-import { LabItem, LabStep, SAVE_COMMAND, clearLab, isLabRunning, labReport, runLab, scriptLines, splitStep, stopLab, useLabRun } from "../lib/cliLab";
+import { LabItem, LabStep, SAVE_COMMAND, agentLabTab, clearLab, isLabRunning, labReport, runLab, scriptLines, splitStep, stopLab, useLabRun } from "../lib/cliLab";
 import { runOnDeviceResult } from "../lib/deviceRun";
 import { isSecretVar } from "../lib/templateSecrets";
 import { useDragResize } from "../lib/useDragResize";
@@ -130,6 +130,7 @@ export function CliLab(p: Props) {
   const execute = () => {
     if (!lines.length) return setMsg("El script no tiene comandos (las líneas con !, # o // son comentarios)");
     if (missing.length) return setMsg(`Completa: ${missing.join(", ")}`);
+    if (agentLabTab()) return setMsg("Un agente de IA está ejecutando un procedimiento: espera a que termine");
     if (isLabRunning()) return setMsg("Ya hay un script en ejecución");
     if (isBroadcastRunning()) return setMsg("Hay un envío a varias sesiones en curso: espera a que termine");
     const filled = scriptLines(fillTemplate(text, values)).join("\n");

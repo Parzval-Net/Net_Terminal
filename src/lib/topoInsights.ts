@@ -685,6 +685,19 @@ export interface TopoScope {
 }
 export const NO_SCOPE: TopoScope = { skipEndpoints: false, cidrs: "", maxDepth: 0 };
 
+/** Clave del estado visual de Topología en el almacenamiento local (topoUi.ts), donde se guarda el alcance. */
+export const TOPO_UI_KEY = "topoUi";
+
+/** Alcance leído de lo guardado (editable en el navegador): solo valores válidos y con tope. */
+export function parseScope(v: unknown): TopoScope {
+  const s = v && typeof v === "object" ? (v as Partial<TopoScope>) : {};
+  return {
+    skipEndpoints: s.skipEndpoints === true,
+    cidrs: typeof s.cidrs === "string" ? s.cidrs.slice(0, 500) : "",
+    maxDepth: Number.isInteger(s.maxDepth) && s.maxDepth! > 0 && s.maxDepth! <= 20 ? s.maxDepth! : 0,
+  };
+}
+
 const ipNum = (ip: string) => ip.split(".").reduce((a, o) => a * 256 + Number(o), 0);
 
 /** "10.0.0.0/8, 192.168.1.0/24" -> rangos; error con el primer valor inválido. */
