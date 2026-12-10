@@ -1046,6 +1046,19 @@ pub fn write_atomic(p: &Path, data: &[u8]) -> Result<(), String> {
     }
 }
 
+/// Creación sin reemplazo (`seal::write_new`), cifrada si corresponde: falla con
+/// `seal::ALREADY_EXISTS` si el archivo físico ya existe.
+pub fn write_new(p: &Path, data: &[u8]) -> Result<(), String> {
+    match target(p) {
+        None => seal::write_new(p, data),
+        Some((sh, phys)) => {
+            let dk = sh.key().map_err(|e| e.to_string())?;
+            let enc = encrypt_all(&dk, data).map_err(|e| e.to_string())?;
+            seal::write_new(&phys, &enc)
+        }
+    }
+}
+
 pub fn metadata(p: &Path) -> io::Result<fs::Metadata> {
     fs::metadata(physical(p))
 }

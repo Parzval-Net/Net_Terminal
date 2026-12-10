@@ -1497,6 +1497,71 @@ fn discover_topology(ctx: &Ctx, host: &dyn Host, a: &Args) -> Result<Out, String
     })))
 }
 
+/// Clave con la que se comparan nombres de nota: minúsculas, sin tildes ni marcas combinantes, `ſ` como
+/// `s` y sin caracteres invisibles. Junta lo que APFS o NTFS tratan como el mismo archivo (mayúsculas,
+/// NFC y NFD) y lo que se ve igual; más amplia que el plegado del sistema («mañana» y «manana» chocan),
+/// a propósito: ante la duda se rechaza.
+fn name_key(s: &str) -> String {
+    s.chars()
+        .filter(|c| !('\u{0300}'..='\u{036F}').contains(c) && !crate::mcp::hidden_char(*c))
+        .flat_map(char::to_lowercase)
+        .map(|c| match c {
+            'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' => 'a',
+            'ç' => 'c',
+            'è' | 'é' | 'ê' | 'ë' => 'e',
+            'ì' | 'í' | 'î' | 'ï' => 'i',
+            'ñ' => 'n',
+            'ò' | 'ó' | 'ô' | 'õ' | 'ö' => 'o',
+            'ù' | 'ú' | 'û' | 'ü' => 'u',
+            'ý' | 'ÿ' => 'y',
+            'ſ' => 's',
+            c => c,
+        })
+        .collect()
+}
+
+/// Notas en disco por su nombre lógico, sin filtrar nada: `.txt`, protegidas (`.ntenc`), cifradas por
+/// la carpeta (`.nte`) y restos en claro de una carpeta cifrada. Para decidir si un nombre choca con
+/// otro se mira todo lo que hay, no solo lo que lista Notas.
+fn physical_notes(dir: &Path) -> Vec<(String, bool)> {
+    let Ok(rd) = std::fs::read_dir(dir) else { return Vec::new() };
+    rd.flatten()
+        .filter_map(|e| {
+            let file = e.file_name().to_string_lossy().into_owned();
+            let file = file.strip_suffix(".nte").unwrap_or(&file).to_string();
+            if let Some(n) = file.strip_suffix(".ntenc") {
+                Some((n.to_string(), true))
+            } else {
+                file.strip_suffix(".txt").map(|n| (n.to_string(), false))
+            }
+        })
+        .collect()
+}
+
+/// Un nombre nuevo choca con alguna nota existente (protegida o no) por su clave.
+fn note_taken(existing: &[(String, bool)], name: &str) -> bool {
+    let key = name_key(name);
+    existing.iter().any(|(n, _)| name_key(n) == key)
+}
+
+/// Resuelve el nombre que pide un agente a UNA nota sin protección: debe existir con ese nombre exacto
+/// y ninguna otra (ni protegida ni un resto) puede compartir su clave; así lo que se muestra en el
+/// diálogo es la nota que se modifica y no otra que el sistema de archivos confunda con ella.
+fn resolve_note(existing: &[(String, bool)], name: &str) -> Result<(), &'static str> {
+    let key = name_key(name);
+    let same: Vec<&(String, bool)> = existing.iter().filter(|(n, _)| name_key(n) == key).collect();
+    match same.as_slice() {
+        [] => Err(NOTE_NOT_FOUND),
+        [(n, false)] if n == name => Ok(()),
+        [(_, true)] | [_] => Err(NOTE_NOT_FOUND),
+        _ if same.iter().any(|(_, p)| *p) => Err(NOTE_NOT_FOUND),
+        _ => Err(NOTE_AMBIGUOUS),
+    }
+}
+
+const NOTE_NOT_FOUND: &str = "No existe una nota sin protección con ese nombre (resources/list muestra las notas)";
+const NOTE_AMBIGUOUS: &str = "Hay varias notas cuyos nombres se confunden con ese (mayúsculas, tildes o forma Unicode): renómbralas en Notas";
+
 /// Procedimientos de CLI Lab: notas sin protección con el prefijo de CLI Lab y nombre plano, en orden
 /// alfabético (estable para paginar).
 fn procedure_notes(host: &dyn Host) -> Vec<String> {
@@ -1507,6 +1572,17 @@ fn procedure_notes(host: &dyn Host) -> Vec<String> {
         .collect();
     names.sort();
     names
+}
+
+/// Por qué un procedimiento no se puede ejecutar desde un agente por su nombre: caracteres invisibles
+/// (el diálogo mostraría otra cosa) u otra nota cuyo nombre se confunde con el suyo (mayúsculas, tildes
+/// o forma Unicode: el agente podría estar pidiendo otro).
+fn procedure_problem(all: &[(String, bool)], note: &str) -> Option<&'static str> {
+    if note.chars().any(crate::mcp::hidden_char) {
+        return Some("El nombre tiene caracteres invisibles: renómbralo en CLI Lab");
+    }
+    let key = name_key(note);
+    (all.iter().filter(|(n, _)| name_key(n) == key).count() > 1).then_some("Otra nota o procedimiento tiene un nombre que se confunde con este (mayúsculas, tildes o forma Unicode): renómbralo en CLI Lab")
 }
 
 /// Nota sin protección leída como archivo regular dentro de la carpeta de notas (sin enlaces).
@@ -1530,6 +1606,7 @@ fn max_risk(lines: &[Value]) -> Value {
 fn list_procedures(host: &dyn Host, a: &Args) -> Result<Out, String> {
     let (offset, limit) = (a.cursor()?, a.int("limit", 1, LAB_PAGE_MAX as u64, LAB_PAGE as u64)? as usize);
     let names = procedure_notes(host);
+    let all = physical_notes(&host.notes_dir());
     let (names_page, next) = page(&names, offset, limit);
     let texts: Vec<Value> = names_page.iter().map(|n| json!({ "name": n, "text": cap(&read_plain_note(host, n).unwrap_or_default(), MAX_LAB_TEXT).0 })).collect();
     let parsed = if texts.is_empty() { json!([]) } else { host.query_ui("lab_parse", json!({ "procedures": texts })).ok_or(UI_DOWN)? };
@@ -1546,7 +1623,9 @@ fn list_procedures(host: &dyn Host, a: &Args) -> Result<Out, String> {
                 .unwrap_or_default();
             let total = p.get("total").and_then(Value::as_u64).unwrap_or(lines.len() as u64);
             let secret = str_list(p.get("secretVars"), MAX_VARS, 64);
-            let note = if !secret.is_empty() {
+            let note = if let Some(p) = procedure_problem(&all, n) {
+                Some(p)
+            } else if !secret.is_empty() {
                 Some("Usa variables secretas: solo se ejecuta desde CLI Lab")
             } else if total == 0 {
                 Some("No tiene comandos")
@@ -1649,6 +1728,9 @@ fn run_procedure(ctx: &Ctx, host: &dyn Host, a: &Args) -> Result<Out, String> {
     if !procedure_notes(host).contains(&note) {
         return Err(nf());
     }
+    if let Some(p) = procedure_problem(&physical_notes(&host.notes_dir()), &note) {
+        return Err(p.into());
+    }
     let text = read_plain_note(host, &note).map_err(|_| nf())?;
     if text.chars().count() > MAX_LAB_TEXT {
         return Err("El procedimiento es demasiado largo para un agente: ejecútalo desde CLI Lab".into());
@@ -1714,17 +1796,25 @@ fn run_procedure(ctx: &Ctx, host: &dyn Host, a: &Args) -> Result<Out, String> {
     })))
 }
 
+/// Caracteres de un nombre de nota que crea o modifica un agente: letras y números ASCII, vocales con
+/// tilde o diéresis, ñ y ç (ya compuestas, NFC), espacio y `- _ . , ( ) [ ] # + & ' @ !`. Fuera quedan
+/// las formas que el sistema de archivos pliega o que se ven como otra (NFD, `ſ`, compatibilidad,
+/// homógrafos de otros alfabetos), así el filtro del prefijo y la comparación no se pueden esquivar.
+fn safe_note_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || " -_.,()[]#+&'@!".contains(c) || "áéíóúüñçÁÉÍÓÚÜÑÇ".contains(c)
+}
+
 /// Nombre de nota que un agente puede crear o modificar: plano (sin rutas ni caracteres que `notes`
-/// quitaría, así la ruta es exactamente `<nombre>.txt`), visible, dentro del tope, no reservado en
-/// Windows y que no sea un procedimiento de CLI Lab.
+/// quitaría, así la ruta es exactamente `<nombre>.txt`), con caracteres seguros, dentro del tope, no
+/// reservado en Windows y que no sea un procedimiento de CLI Lab.
 fn agent_note_name(name: &str) -> Result<(), String> {
-    if !plain_note_name(name) || name.chars().any(crate::mcp::hidden_char) || name.chars().count() > MAX_NOTE_NAME {
-        return Err("Nombre de nota inválido: sin rutas, sin / \\ : * ? \" < > | ni caracteres de control o invisibles, y sin puntos ni espacios al inicio o al final".into());
+    if !plain_note_name(name) || !name.chars().all(safe_note_char) || name.chars().count() > MAX_NOTE_NAME {
+        return Err("Nombre de nota inválido: usa letras (con tilde, ñ o ç ya compuestas), números, espacios y - _ . , ( ) [ ] # + & ' @ !, sin puntos ni espacios al inicio o al final".into());
     }
     if crate::servers::reserved_device_name(name) {
         return Err(format!("«{name}» es un nombre reservado en Windows"));
     }
-    if name.to_lowercase().starts_with(&SCRIPT_PREFIX.to_lowercase()) {
+    if name_key(name).starts_with(&name_key(SCRIPT_PREFIX)) {
         return Err(format!("Los nombres «{SCRIPT_PREFIX}…» son procedimientos de CLI Lab: un agente no los crea ni los modifica"));
     }
     Ok(())
@@ -1737,11 +1827,6 @@ fn note_text(a: &Args, k: &str) -> Result<String, String> {
     crate::mcp::visible_command(raw).map_err(|e| if e.starts_with("Comando vacío") { format!("Falta `{k}`") } else { e.replacen("El comando", "El texto", 1) })
 }
 
-/// Existe una nota (protegida o no) con ese nombre, sin distinguir mayúsculas (macOS y Windows no lo hacen).
-fn note_exists(dir: &Path, name: &str) -> bool {
-    let low = name.to_lowercase();
-    crate::notes::list(dir).iter().any(|n| n.name.to_lowercase() == low)
-}
 
 /// Aprobación de una nota: siempre se pregunta (sin ventana de consultas ni política) y se audita.
 fn note_gate(ctx: &Ctx, host: &dyn Host, tool: &str, name: &str, text: &str, subject: &str) -> Result<(), String> {
@@ -1778,16 +1863,17 @@ fn create_note(ctx: &Ctx, host: &dyn Host, a: &Args) -> Result<Out, String> {
     let name = note_name_arg(a)?;
     let text = note_text(a, "content")?;
     let dir = host.notes_dir();
-    let exists = "Ya existe una nota con ese nombre (también cuentan las protegidas): elige otro o usa append_note";
-    if note_exists(&dir, name) {
+    let exists = "Ya existe una nota con ese nombre o con uno que se confunde con él (mayúsculas, tildes; también cuentan las protegidas): elige otro o usa append_note";
+    if note_taken(&physical_notes(&dir), name) {
         return Err(exists.into());
     }
     note_gate(ctx, host, NOTE_CREATE_TOOL, name, &text, "Nota nueva")?;
-    // Se revisa otra vez: el usuario pudo crearla mientras decidía. Nunca se sobrescribe.
-    if note_exists(&dir, name) {
+    // Se revisa otra vez (el usuario pudo crearla mientras decidía) y la creación misma no reemplaza:
+    // si el sistema de archivos la considera existente, falla.
+    if note_taken(&physical_notes(&dir), name) {
         return Err(exists.into());
     }
-    crate::notes::save(&dir, name, &format!("{text}\n"))?;
+    crate::notes::create(&dir, name, &format!("{text}\n")).map_err(|e| if e == crate::notes::EXISTS { exists.to_string() } else { e })?;
     let _ = host.query_ui("note_saved", json!({ "name": name }));
     host.activity(NOTE_CREATE_TOOL, name, "Nota nueva", true);
     Ok(json_out(json!({ "note": name, "created": true, "chars": text.chars().count() })))
@@ -1796,13 +1882,9 @@ fn create_note(ctx: &Ctx, host: &dyn Host, a: &Args) -> Result<Out, String> {
 fn append_note(ctx: &Ctx, host: &dyn Host, a: &Args) -> Result<Out, String> {
     let name = note_name_arg(a)?;
     let text = note_text(a, "text")?;
-    let nf = "No existe una nota sin protección con ese nombre (resources/list muestra las notas)";
     let current = || -> Result<String, String> {
-        let dir = host.notes_dir();
-        if !crate::notes::list(&dir).iter().any(|n| n.name == name && !n.protected) {
-            return Err(nf.into());
-        }
-        read_plain_note(host, name).map_err(|_| nf.to_string())
+        resolve_note(&physical_notes(&host.notes_dir()), name)?;
+        read_plain_note(host, name).map_err(|_| NOTE_NOT_FOUND.to_string())
     };
     let too_big = |now: &str| now.chars().count() + text.chars().count() + 2 > MAX_NOTE_TOTAL;
     if too_big(&current()?) {
@@ -3377,5 +3459,132 @@ mod tests {
             assert_clean(name, &o.text);
         }
         assert_clean("auditoría", &Value::Array(h.audits.lock().unwrap().clone()).to_string());
+    }
+
+    // ---------- A1: nombres de nota que el sistema de archivos pliega ----------
+
+    /// El sistema de archivos de la prueba no distingue mayúsculas (APFS por defecto, NTFS).
+    fn folds_case(dir: &Path) -> bool {
+        std::fs::write(dir.join("SondaMayus.probe"), "x").unwrap();
+        let r = dir.join("sondamayus.probe").exists();
+        let _ = std::fs::remove_file(dir.join("SondaMayus.probe"));
+        r
+    }
+
+    /// `create_note` con un nombre que el sistema de archivos considera el mismo que una nota o un
+    /// procedimiento existente (`ſ`, NFD, mayúsculas, sin tilde) no pregunta ni sobrescribe.
+    #[test]
+    fn create_note_never_overwrites_folded_names() {
+        let h = FakeHost::new();
+        let notes = h.notes_dir();
+        std::fs::write(notes.join("Script backup.txt"), "show running-config\n").unwrap();
+        std::fs::write(notes.join("Configuración.txt"), "original\n").unwrap();
+        for name in ["ſcript backup", "Configuracio\u{301}n", "CONFIGURACIÓN", "configuracion", "Script Backup", "script backup", "RED", "Protegida", "VIEJA"] {
+            let e = call_err(&acts(), &h, NOTE_CREATE_TOOL, json!({ "name": name, "content": "reload" }));
+            assert!(e.contains("inválido") || e.contains("Ya existe") || e.contains("procedimientos"), "{name:?}: {e}");
+        }
+        assert!(h.asked.lock().unwrap().is_empty());
+        assert_eq!(std::fs::read_to_string(notes.join("Script backup.txt")).unwrap(), "show running-config\n");
+        assert_eq!(std::fs::read_to_string(notes.join("Configuración.txt")).unwrap(), "original\n");
+        // append_note tampoco llega a otra nota por plegado: debe ser el nombre exacto.
+        for name in ["CONFIGURACIÓN", "configuracion", "Configuracio\u{301}n", "RED"] {
+            assert!(call_err(&acts(), &h, NOTE_APPEND_TOOL, json!({ "name": name, "text": "x" })).len() > 5, "{name:?}");
+        }
+        assert_eq!(std::fs::read_to_string(notes.join("Configuración.txt")).unwrap(), "original\n");
+        call_ok(&acts(), &h, NOTE_APPEND_TOOL, json!({ "name": "Configuración", "text": "agregado" }));
+        assert_eq!(std::fs::read_to_string(notes.join("Configuración.txt")).unwrap(), "original\nagregado\n");
+    }
+
+    /// La creación misma no reemplaza (sistema de archivos real): ni un nombre plegado por el sistema,
+    /// ni una carrera, ni una nota protegida. En uno sensible a mayúsculas las dos quedan aparte.
+    #[test]
+    fn notes_create_never_replaces_on_the_real_filesystem() {
+        let h = FakeHost::new();
+        let dir = h.notes_dir();
+        std::fs::write(dir.join("Ventana.txt"), "A").unwrap();
+        assert_eq!(crate::notes::create(&dir, "Ventana", "B").unwrap_err(), crate::notes::EXISTS);
+        let folded = crate::notes::create(&dir, "VENTANA", "C");
+        if folds_case(&dir) {
+            assert_eq!(folded.unwrap_err(), crate::notes::EXISTS);
+        } else {
+            folded.unwrap();
+            assert_eq!(std::fs::read_to_string(dir.join("VENTANA.txt")).unwrap(), "C");
+        }
+        assert_eq!(std::fs::read_to_string(dir.join("Ventana.txt")).unwrap(), "A");
+        // Forma NFD de una nota NFC: APFS la trata como la misma; otros sistemas, como otra.
+        std::fs::write(dir.join("Configuración.txt"), "NFC").unwrap();
+        let _ = crate::notes::create(&dir, "Configuracio\u{301}n", "NFD");
+        assert_eq!(std::fs::read_to_string(dir.join("Configuración.txt")).unwrap(), "NFC");
+        assert_eq!(crate::notes::create(&dir, "protegida", "x").unwrap_err(), crate::notes::EXISTS);
+        // Carrera: de 8 creaciones simultáneas del mismo nombre gana una y nadie la reemplaza.
+        let oks: Vec<bool> = (0..8)
+            .map(|i| {
+                let d = dir.clone();
+                std::thread::spawn(move || crate::notes::create(&d, "carrera", &format!("hilo {i}")).is_ok())
+            })
+            .collect::<Vec<_>>()
+            .into_iter()
+            .map(|t| t.join().unwrap())
+            .collect();
+        assert_eq!(oks.iter().filter(|x| **x).count(), 1);
+        let winner = oks.iter().position(|x| *x).unwrap();
+        assert_eq!(std::fs::read_to_string(dir.join("carrera.txt")).unwrap(), format!("hilo {winner}"));
+        assert!(std::fs::read_dir(&dir).unwrap().flatten().all(|e| !e.file_name().to_string_lossy().ends_with(".tmp")), "sin temporales");
+    }
+
+    /// Carpeta cifrada: la nota existente es `<nombre>.txt.nte`; crear con ese nombre (o uno plegado)
+    /// no la reemplaza y una nueva queda cifrada.
+    #[test]
+    fn create_note_in_an_encrypted_folder_never_replaces() {
+        let h = FakeHost::new();
+        let mut key = None;
+        let layout = crate::datacrypt::Layout::new(&h.dir, &[]);
+        crate::datacrypt::enable(&layout, "maestra-de-prueba", crate::seal::Kdf { m: 64, t: 1, p: 1 }, &crate::datacrypt::no_hook, &mut |_| {}, &mut key).unwrap();
+        let sh = crate::datacrypt::Shared::new();
+        crate::datacrypt::register(&h.dir, &sh);
+        sh.set_key(key);
+        let dir = h.notes_dir();
+        let before = std::fs::read(dir.join("red.txt.nte")).unwrap();
+        assert_eq!(crate::notes::create(&dir, "red", "reemplazo").unwrap_err(), crate::notes::EXISTS);
+        for name in ["red", "RED", "Red"] {
+            assert!(call_err(&acts(), &h, NOTE_CREATE_TOOL, json!({ "name": name, "content": "x" })).contains("Ya existe"), "{name}");
+        }
+        assert_eq!(std::fs::read(dir.join("red.txt.nte")).unwrap(), before);
+        call_ok(&acts(), &h, NOTE_CREATE_TOOL, json!({ "name": "nueva", "content": "texto" }));
+        assert!(dir.join("nueva.txt.nte").exists() && !dir.join("nueva.txt").exists());
+        assert_eq!(crate::notes::read(&dir, "nueva").unwrap(), "texto\n");
+        crate::datacrypt::unregister(&sh);
+    }
+
+    /// Lo que pasaría en un sistema sensible a mayúsculas o a la normalización (dos archivos que se ven
+    /// iguales): se rechaza por ambiguo en vez de elegir uno.
+    #[test]
+    fn folded_names_are_ambiguous_on_case_sensitive_filesystems() {
+        let l = |v: &[(&str, bool)]| v.iter().map(|(n, p)| (n.to_string(), *p)).collect::<Vec<_>>();
+        assert_eq!(resolve_note(&l(&[("red", false)]), "red"), Ok(()));
+        assert_eq!(resolve_note(&l(&[("Red", false)]), "red"), Err(NOTE_NOT_FOUND), "nombre exacto");
+        assert_eq!(resolve_note(&l(&[("Red", false), ("red", false)]), "red"), Err(NOTE_AMBIGUOUS));
+        assert_eq!(resolve_note(&l(&[("Configuración", false), ("Configuracio\u{301}n", false)]), "Configuración"), Err(NOTE_AMBIGUOUS));
+        assert_eq!(resolve_note(&l(&[("red", false), ("RED", true)]), "red"), Err(NOTE_NOT_FOUND), "una protegida con la misma clave");
+        assert_eq!(resolve_note(&l(&[("red", true)]), "red"), Err(NOTE_NOT_FOUND));
+        assert!(note_taken(&l(&[("Script backup", false)]), "ſcript backup"));
+        assert!(note_taken(&l(&[("Configuracio\u{301}n", true)]), "configuración"));
+        assert!(note_taken(&l(&[("re\u{2060}d", false)]), "red"));
+        assert!(!note_taken(&l(&[("red", false)]), "verde"));
+        let procs = l(&[("Script vlan", false), ("Script VLAN", false), ("Script estado", false)]);
+        assert!(procedure_problem(&procs, "Script vlan").is_some() && procedure_problem(&procs, "Script estado").is_none());
+        assert!(procedure_problem(&l(&[("Script es\u{2060}tado", false)]), "Script es\u{2060}tado").is_some());
+    }
+
+    /// Un procedimiento con caracteres invisibles en el nombre no se ejecuta desde un agente.
+    #[test]
+    fn procedures_with_hidden_names_are_not_runnable() {
+        let h = FakeHost::new();
+        std::fs::write(h.notes_dir().join("Script es\u{2060}tado2.txt"), "show clock\n").unwrap();
+        let v = call_ok(&cfg(), &h, LAB_LIST_TOOL, json!({})).structured.unwrap();
+        let p = v["procedures"].as_array().unwrap().iter().find(|p| p["name"].as_str().unwrap().contains("tado2")).unwrap().clone();
+        assert_eq!(p["runnable"], false);
+        assert!(call_err(&acts(), &h, LAB_TOOL, json!({ "connection_id": "t1#1", "name": "es\u{2060}tado2" })).len() > 5);
+        assert!(h.asked.lock().unwrap().is_empty() && h.sent.lock().unwrap().is_empty());
     }
 }

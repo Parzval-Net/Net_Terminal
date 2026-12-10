@@ -106,6 +106,62 @@ pub fn write_atomic(path: &Path, data: &[u8]) -> Result<(), String> {
     result
 }
 
+/// Error de `write_new` cuando el destino ya existe (también si el sistema de archivos lo considera el
+/// mismo nombre: mayúsculas o normalización Unicode en APFS y NTFS).
+pub const ALREADY_EXISTS: &str = "Ya existe un archivo con ese nombre";
+
+/// Crea un archivo nuevo sin reemplazar nunca uno existente, con permisos 600. Escribe y sincroniza un
+/// temporal único y lo enlaza con `hard_link`, que falla si el destino existe (así ni una carrera ni el
+/// plegado de nombres del sistema de archivos sobrescriben). Donde no hay enlaces duros (FAT/exFAT del
+/// modo portable) se crea el destino con `create_new` y se escribe ahí: tampoco reemplaza, pero un
+/// corte a mitad de escritura puede dejar el archivo nuevo incompleto. Nunca hace `rename` sobre el destino.
+pub fn write_new(path: &Path, data: &[u8]) -> Result<(), String> {
+    use std::io::{ErrorKind, Write};
+    let open_new = |p: &Path| {
+        let mut opts = std::fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        opts.open(p)
+    };
+    let sync_dir = || {
+        #[cfg(unix)]
+        if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+            let _ = std::fs::File::open(dir).and_then(|d| d.sync_all());
+        }
+    };
+    let tmp = path.with_file_name(temp_name(path.file_name().unwrap_or_default()));
+    let written = open_new(&tmp).and_then(|mut f| f.write_all(data).and_then(|_| f.sync_all()));
+    if let Err(e) = written {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e.to_string());
+    }
+    let linked = std::fs::hard_link(&tmp, path);
+    let _ = std::fs::remove_file(&tmp);
+    match linked {
+        Ok(()) => {
+            sync_dir();
+            Ok(())
+        }
+        Err(e) if e.kind() == ErrorKind::AlreadyExists => Err(ALREADY_EXISTS.into()),
+        Err(_) => {
+            // Sin enlaces duros: se crea el destino en exclusiva.
+            let mut f = open_new(path).map_err(|e| if e.kind() == ErrorKind::AlreadyExists { ALREADY_EXISTS.to_string() } else { e.to_string() })?;
+            let r = f.write_all(data).and_then(|_| f.sync_all());
+            drop(f);
+            if let Err(e) = r {
+                let _ = std::fs::remove_file(path);
+                return Err(e.to_string());
+            }
+            sync_dir();
+            Ok(())
+        }
+    }
+}
+
 /// Nombre del temporal de una escritura: `<archivo>.<16 hex en minúsculas>.tmp`.
 fn temp_name(base: &std::ffi::OsStr) -> std::ffi::OsString {
     let mut name = base.to_os_string();
