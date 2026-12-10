@@ -504,14 +504,61 @@ enum Outgoing {
     Secret(Zeroizing<Vec<u8>>),
 }
 
+/// Cuánto puede quedar detenida una escritura (consola Serial con el control de flujo retenido,
+/// socket con el búfer lleno) antes de darla por fallida.
+const WRITE_STALL: Duration = Duration::from_secs(60);
+
+/// Escribe todo `buf`. A diferencia de `write_all`, un tiempo de espera agotado (el puerto Serial
+/// tiene 50 ms) o `WouldBlock` no es un error: se reintenta desde donde quedó hasta `WRITE_STALL`
+/// sin avance, o hasta que la conexión se cierra (`stop`).
+fn write_fully(out: &mut dyn Write, mut buf: &[u8], stop: &AtomicBool) -> std::io::Result<()> {
+    use std::io::ErrorKind::{Interrupted, TimedOut, WouldBlock, WriteZero};
+    let mut stalled = Instant::now();
+    while !buf.is_empty() {
+        match out.write(buf) {
+            Ok(0) => return Err(WriteZero.into()),
+            Ok(n) => {
+                buf = &buf[n..];
+                stalled = Instant::now();
+            }
+            Err(e) if matches!(e.kind(), Interrupted | TimedOut | WouldBlock) => {
+                if stop.load(Ordering::SeqCst) {
+                    return Err(std::io::Error::other("conexión cerrada"));
+                }
+                if stalled.elapsed() >= WRITE_STALL {
+                    return Err(std::io::Error::new(TimedOut, "el equipo no recibe datos"));
+                }
+                if e.kind() == WouldBlock {
+                    thread::sleep(Duration::from_millis(10));
+                }
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    loop {
+        match out.flush() {
+            Err(e) if matches!(e.kind(), Interrupted | TimedOut | WouldBlock) && !stop.load(Ordering::SeqCst) => {
+                if stalled.elapsed() >= WRITE_STALL {
+                    return Err(e);
+                }
+                thread::sleep(Duration::from_millis(10));
+            }
+            r => return r,
+        }
+    }
+}
+
 /// Hilo que escribe en el equipo en orden. Así una consola lenta (Telnet/Serial con el
-/// búfer lleno) no bloquea la interfaz ni el resto de las sesiones.
-fn spawn_writer(mut out: Box<dyn Write + Send>, telnet_encode: bool) -> Sender<Outgoing> {
+/// búfer lleno) no bloquea la interfaz ni el resto de las sesiones. Si la escritura falla, la
+/// conexión se cierra con el motivo (`stopper` corta el transporte): antes el hilo terminaba en
+/// silencio y la pestaña seguía «conectada» perdiendo lo tecleado.
+fn spawn_writer(mut out: Box<dyn Write + Send>, telnet_encode: bool, sink: Sink, stopper: Box<dyn FnOnce() + Send>) -> Sender<Outgoing> {
     let (tx, rx) = std::sync::mpsc::channel::<Outgoing>();
     thread::spawn(move || {
         let mut enc = telnet::Encoder::default();
+        let stop = sink.exited.clone();
         for msg in rx {
-            let mut send = |buf: &[u8]| out.write_all(buf).and_then(|_| out.flush());
+            let mut send = |buf: &[u8]| write_fully(&mut *out, buf, &stop);
             let res = match msg {
                 Outgoing::Secret(d) if telnet_encode => send(&Zeroizing::new(enc.encode(&d))),
                 Outgoing::Secret(d) => send(&d),
@@ -523,7 +570,12 @@ fn spawn_writer(mut out: Box<dyn Write + Send>, telnet_encode: bool) -> Sender<O
                 },
                 Outgoing::Data(d) | Outgoing::Raw(d) => send(&d),
             };
-            if res.is_err() {
+            if let Err(e) = res {
+                // Cerrada a propósito (o ya informada por el lector): no hay nada que avisar.
+                if !stop.load(Ordering::SeqCst) {
+                    sink.close(format!("No se pudo escribir en la conexión ({e}): se cerró para no perder lo que escribas"));
+                    stopper();
+                }
                 break;
             }
         }
@@ -606,11 +658,25 @@ impl ConnectionManager {
         };
 
         let input = match &mut transport {
-            Transport::Pty { writer, .. } => spawn_writer(writer.take().ok_or("PTY sin escritura")?, false),
-            Transport::Telnet { stream, raw, .. } => {
-                spawn_writer(Box::new(stream.try_clone().map_err(|e| e.to_string())?), !*raw)
+            Transport::Pty { writer, killer, .. } => {
+                let mut k = killer.clone_killer();
+                let stopper = Box::new(move || {
+                    let _ = k.kill();
+                });
+                spawn_writer(writer.take().ok_or("PTY sin escritura")?, false, sink.clone(), stopper)
             }
-            Transport::Serial { port, .. } => spawn_writer(Box::new(port.try_clone().map_err(|e| e.to_string())?), false),
+            Transport::Telnet { stream, raw, .. } => {
+                let sock = stream.try_clone().map_err(|e| e.to_string())?;
+                let stopper = Box::new(move || {
+                    let _ = sock.shutdown(Shutdown::Both);
+                });
+                spawn_writer(Box::new(stream.try_clone().map_err(|e| e.to_string())?), !*raw, sink.clone(), stopper)
+            }
+            Transport::Serial { port, stop } => {
+                let flag = stop.clone();
+                let stopper = Box::new(move || flag.store(true, Ordering::SeqCst));
+                spawn_writer(Box::new(port.try_clone().map_err(|e| e.to_string())?), false, sink.clone(), stopper)
+            }
         };
 
         if let Some(f) = fill {
@@ -1693,27 +1759,30 @@ mod tests {
             }
         }
         let out = Shared::default();
-        let tx = super::spawn_writer(Box::new(out.clone()), false);
+        let (sink, _) = test_sink();
+        let tx = super::spawn_writer(Box::new(out.clone()), false, sink.clone(), Box::new(|| {}));
         for i in 0..500 {
             tx.send(super::Outgoing::Data(format!("{i},").into_bytes())).unwrap();
         }
         drop(tx);
         let expected: String = (0..500).map(|i| format!("{i},")).collect();
-        for _ in 0..50 {
-            if out.0.lock().unwrap().len() == expected.len() {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(10));
+        let t = std::time::Instant::now();
+        while out.0.lock().unwrap().len() < expected.len() && t.elapsed() < std::time::Duration::from_secs(10) {
+            std::thread::sleep(std::time::Duration::from_millis(5));
         }
         assert_eq!(String::from_utf8(out.0.lock().unwrap().clone()).unwrap(), expected);
 
         // Telnet: los datos se codifican (IAC duplicado) y los comandos Raw no.
         let out = Shared::default();
-        let tx = super::spawn_writer(Box::new(out.clone()), true);
+        let tx = super::spawn_writer(Box::new(out.clone()), true, sink, Box::new(|| {}));
         tx.send(super::Outgoing::Data(vec![255])).unwrap();
         tx.send(super::Outgoing::Raw(vec![255, 243])).unwrap();
         drop(tx);
-        std::thread::sleep(std::time::Duration::from_millis(100));
+        // Espera hasta que llegue todo (con tope amplio), sin depender de un sleep fijo.
+        let t = std::time::Instant::now();
+        while out.0.lock().unwrap().len() < 4 && t.elapsed() < std::time::Duration::from_secs(10) {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
         assert_eq!(*out.0.lock().unwrap(), vec![255, 255, 255, 243]);
     }
 
@@ -2336,6 +2405,73 @@ mod tests {
             assert_eq!(sock.tcp_keepalive_time().unwrap(), Duration::from_secs(30));
             assert_eq!(sock.tcp_keepalive_interval().unwrap(), Duration::from_secs(10));
         }
+    }
+
+    /// Escritor de prueba: falla con `kinds` (en orden) y luego acepta hasta `chunk` bytes por vez.
+    struct Flaky {
+        kinds: Vec<std::io::ErrorKind>,
+        chunk: usize,
+        got: std::sync::Arc<std::sync::Mutex<Vec<u8>>>,
+    }
+
+    impl std::io::Write for Flaky {
+        fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+            if !self.kinds.is_empty() {
+                return Err(self.kinds.remove(0).into());
+            }
+            let n = b.len().min(self.chunk);
+            self.got.lock().unwrap().extend_from_slice(&b[..n]);
+            Ok(n)
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn writer_retries_timeouts_and_closes_the_connection_on_failure() {
+        use std::io::ErrorKind::{BrokenPipe, Interrupted, TimedOut, WouldBlock};
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::time::{Duration, Instant};
+        // Serial con el control de flujo retenido: tiempos de espera y escrituras parciales no
+        // pierden bytes ni cierran nada (write_all se rendía con el primer TimedOut).
+        let got = std::sync::Arc::default();
+        let mut w = Flaky { kinds: vec![TimedOut, WouldBlock, Interrupted, TimedOut], chunk: 3, got: std::sync::Arc::clone(&got) };
+        super::write_fully(&mut w, b"show interfaces status\r", &AtomicBool::new(false)).unwrap();
+        assert_eq!(&got.lock().unwrap()[..], b"show interfaces status\r");
+        // Cerrada a propósito mientras espera: sale sin seguir reintentando.
+        let mut w = Flaky { kinds: vec![TimedOut; 1000], chunk: 8, got: std::sync::Arc::default() };
+        assert!(super::write_fully(&mut w, b"x", &AtomicBool::new(true)).is_err());
+
+        // Error real (socket roto): la conexión se cierra con aviso y se corta el transporte.
+        let (sink, log) = test_sink();
+        let stopped = std::sync::Arc::new(AtomicBool::new(false));
+        let st = stopped.clone();
+        let w = Flaky { kinds: vec![BrokenPipe], chunk: 8, got: std::sync::Arc::default() };
+        let tx = super::spawn_writer(Box::new(w), false, sink.clone(), Box::new(move || st.store(true, Ordering::SeqCst)));
+        tx.send(super::Outgoing::Data(b"conf t\r".to_vec())).unwrap();
+        let t = Instant::now();
+        while !log.lock().unwrap().iter().any(|(_, d)| d.is_none()) {
+            assert!(t.elapsed() < Duration::from_secs(10), "sin aviso de cierre");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(sink.exited.load(Ordering::SeqCst) && stopped.load(Ordering::SeqCst));
+        // Lo que se escriba después ya no tiene hilo de escritura: `write` lo informa como error.
+        while tx.send(super::Outgoing::Data(b"x".to_vec())).is_ok() {
+            assert!(t.elapsed() < Duration::from_secs(10));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+
+        // Cerrada a propósito (disconnect): el fallo posterior no genera otro aviso.
+        let (sink, log) = test_sink();
+        sink.exited.store(true, Ordering::SeqCst);
+        let w = Flaky { kinds: vec![BrokenPipe], chunk: 8, got: std::sync::Arc::default() };
+        let tx = super::spawn_writer(Box::new(w), false, sink, Box::new(|| panic!("no se corta dos veces")));
+        tx.send(super::Outgoing::Data(b"x".to_vec())).unwrap();
+        while tx.send(super::Outgoing::Data(b"x".to_vec())).is_ok() {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(log.lock().unwrap().is_empty());
     }
 
     fn strip_chunks(chunks: &[&[u8]]) -> String {
