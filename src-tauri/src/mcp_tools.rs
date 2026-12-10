@@ -1555,7 +1555,16 @@ fn name_key(s: &str) -> String {
             'ſ' => 's',
             c => c,
         })
-        .collect()
+        .collect::<String>()
+        // Plegados de mayúsculas que cambian el largo (APFS y NTFS tratan «Straße» y «Strasse» como la misma
+        // nota): sin esto, el usuario aprobaría y luego fallaría con «Ya existe».
+        .replace('ß', "ss")
+        .replace('ﬀ', "ff")
+        .replace('ﬁ', "fi")
+        .replace('ﬂ', "fl")
+        .replace('ﬃ', "ffi")
+        .replace('ﬄ', "ffl")
+        .replace(['ﬅ', 'ﬆ'], "st")
 }
 
 /// Notas en disco por su nombre lógico, sin filtrar nada: `.txt`, protegidas (`.ntenc`), cifradas por
@@ -3601,6 +3610,15 @@ mod tests {
     fn create_note_never_overwrites_folded_names() {
         let h = FakeHost::new();
         let notes = h.notes_dir();
+        // «Straße» y «Strasse» son la misma nota para APFS: se rechaza antes de preguntar, no después.
+        std::fs::write(notes.join("Straße.txt"), "original\n").unwrap();
+        for name in ["Strasse", "STRASSE"] {
+            assert!(call_err(&acts(), &h, NOTE_CREATE_TOOL, json!({ "name": name, "content": "x" })).contains("Ya existe"), "{name}");
+        }
+        assert!(h.asked.lock().unwrap().is_empty(), "sin diálogo");
+        assert_eq!(name_key("Straße"), name_key("STRASSE"));
+        assert_eq!(name_key("ﬁltros"), name_key("filtros"));
+        std::fs::remove_file(notes.join("Straße.txt")).unwrap();
         std::fs::write(notes.join("Script backup.txt"), "show running-config\n").unwrap();
         std::fs::write(notes.join("Configuración.txt"), "original\n").unwrap();
         for name in ["ſcript backup", "Configuracio\u{301}n", "CONFIGURACIÓN", "configuracion", "Script Backup", "script backup", "RED", "Protegida", "VIEJA"] {
