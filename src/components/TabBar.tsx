@@ -171,6 +171,114 @@ export function ReadOnlyMark({ className = "", size = 11 }: { className?: string
   );
 }
 
+/** Acciones de una pestaña (identidad fija para que las pestañas memorizadas no se redibujen). */
+export interface TabActs {
+  mouseDown: (e: React.MouseEvent, id: string) => void;
+  rename: (id: string) => void;
+  contextMenu: (e: React.MouseEvent, id: string) => void;
+  commit: (id: string, value: string) => void;
+  cancelEdit: () => void;
+  focusTab: (id: string) => void;
+  close: (id: string) => void;
+}
+
+/** Datos de una pestaña: primitivos y el objeto de la pestaña (que solo cambia si cambia ella). */
+export interface TabItemProps {
+  tab: Tab;
+  active: boolean;
+  status: ConnStatus;
+  marker: "alert" | "activity" | null;
+  pane: number | undefined;
+  bc: boolean;
+  editing: boolean;
+  focusable: boolean;
+  dragging: boolean;
+  act: TabActs;
+}
+
+/** Pestaña de la barra horizontal. */
+const HTab = memo(function HTab({ tab: t, active, status, marker, pane, bc, editing, focusable, dragging, drop, act }: TabItemProps & { drop: "left" | "right" | null }) {
+  return (
+    <div
+      data-tab={t.id}
+      role="tab"
+      aria-selected={active}
+      aria-label={`${tabLabel(tabTitle(t), status, marker, t.readOnly)}${pane ? `, panel ${pane}` : ""}${bc ? ", recibe la difusión" : ""}`}
+      tabIndex={focusable ? 0 : -1}
+      onMouseDown={(e) => act.mouseDown(e, t.id)}
+      onDoubleClick={() => act.rename(t.id)}
+      onContextMenu={(e) => act.contextMenu(e, t.id)}
+      title={`${tabTitle(t)}${t.title ? ` (${t.session.name})` : ""}\nArrastra para mover · doble clic: renombrar · clic derecho: opciones · clic medio: cerrar`}
+      className={`group relative flex items-center gap-2 h-7 pl-3 pr-1 min-w-[128px] max-w-[220px] rounded-t-lg text-[12.5px] cursor-default focus-visible:outline-offset-[-2px] ${
+        dragging ? "opacity-50" : ""
+      } ${drop ? dropMark(drop) : ""} ${
+        bc ? (active ? "shadow-[inset_0_2px_0_0_var(--bc-mark)]" : "shadow-[inset_0_2px_0_0_var(--warn)]") : ""
+      } ${
+        active
+          ? "bg-term text-term-fg border border-line border-b-transparent -mb-px"
+          : "text-muted hover:text-fg hover:bg-hover"
+      }`}
+      // En la pestaña activa el fondo es el del tema de terminal: el aviso de difusión se mezcla con
+      // --term-fg, como el punto de estado (dotColor), para mantener >= 3:1 en cualquier combinación.
+      style={bc && active ? ({ "--bc-mark": "color-mix(in oklab, var(--warn) 60%, var(--term-fg))" } as React.CSSProperties) : undefined}
+    >
+      {pane && (
+        <span
+          aria-hidden
+          title={`Panel ${pane} de la vista dividida`}
+          className={`shrink-0 min-w-4 h-4 px-1 grid place-items-center rounded border text-[10.5px] font-semibold leading-none tabular-nums ${
+            active ? "border-term-fg/50 text-term-fg" : "border-field-line text-fg"
+          }`}
+        >
+          {pane}
+        </span>
+      )}
+      <SessionIcon type={t.session.type} size={13} quick={isQuickSession(t.session)} />
+      {editing ? (
+        <input
+          autoFocus
+          className="field !h-6 !px-1.5 flex-1 min-w-0 !text-[12px]"
+          defaultValue={tabTitle(t)}
+          onMouseDown={(e) => e.stopPropagation()}
+          onFocus={(e) => e.currentTarget.select()}
+          onBlur={(e) => act.commit(t.id, e.currentTarget.value)}
+          aria-label="Nuevo nombre de la pestaña"
+          onKeyDown={(e) => {
+            e.stopPropagation();
+            if (e.key === "Enter") {
+              e.currentTarget.blur();
+              act.focusTab(t.id);
+            }
+            if (e.key === "Escape") {
+              act.cancelEdit();
+              act.focusTab(t.id);
+            }
+          }}
+        />
+      ) : (
+        <span className={`truncate flex-1 ${t.title ? "italic" : ""}`}>{tabTitle(t)}</span>
+      )}
+      {t.readOnly && <ReadOnlyMark />}
+      {bc && (
+        <span
+          title="Recibe lo que envías desde Notas, catálogo y botones (difusión)"
+          className={`shrink-0 grid place-items-center ${active ? "text-[var(--bc-mark)]" : "text-warn"}`}
+        >
+          <Radio aria-hidden size={12} />
+        </span>
+      )}
+      {marker === "alert" ? (
+        <span aria-hidden className="text-[11px] font-semibold text-danger shrink-0" title="Alerta por palabra clave">
+          ▲
+        </span>
+      ) : marker === "activity" && (
+        <span aria-hidden className="w-[3px] h-3.5 rounded-full bg-accent shrink-0" title="Salida nueva sin ver" />
+      )}
+      <TabEnd status={status} active={active} tabIndex={focusable ? 0 : -1} title={tabTitle(t)} onClose={() => act.close(t.id)} />
+    </div>
+  );
+});
+
 export const TabBar = memo(function TabBar(props: TabBarProps) {
   const {
   tabs,
@@ -249,6 +357,43 @@ export const TabBar = memo(function TabBar(props: TabBarProps) {
     onRename(id, v && v !== tab.session.name ? v : undefined);
   };
 
+  // Acciones de las pestañas con identidad fija (leen lo último de `live`): así cada pestaña es un
+  // componente memorizado y la salida nueva de una pestaña en segundo plano no redibuja las demás.
+  const live = useRef({ tabs, states, editing, onSelect, onClose, props, drag, keys, commit });
+  live.current = { tabs, states, editing, onSelect, onClose, props, drag, keys, commit };
+  const act = useMemo<TabActs>(
+    () => ({
+      mouseDown: (e, id) => {
+        const L = live.current;
+        if (e.button === 1) {
+          e.preventDefault();
+          L.onClose(id);
+        } else {
+          // El clic no enfoca la pestaña: el foco sigue en la terminal (si quedara en la
+          // pestaña, Supr la cerraría y lo tecleado no llegaría al equipo). El foco por
+          // teclado (Tab y flechas) no cambia.
+          if (L.editing !== id) e.preventDefault();
+          L.onSelect(id);
+          if (L.editing !== id) L.drag.begin(e, id);
+          if (e.button === 0 && L.editing !== id) L.props.onFocusTab?.(id);
+        }
+      },
+      rename: (id) => setEditing(id),
+      contextMenu: (e, id) => {
+        const L = live.current;
+        e.preventDefault();
+        L.onSelect(id);
+        const t = L.tabs.find((x) => x.id === id);
+        if (t) setMenu({ x: e.clientX, y: e.clientY, items: tabMenuItems(t, L.states[id], L.props, () => setEditing(id)) });
+      },
+      commit: (id, value) => live.current.commit(id, value),
+      cancelEdit: () => setEditing(null),
+      focusTab: (id) => live.current.keys.focusTab(id),
+      close: (id) => live.current.onClose(id),
+    }),
+    [],
+  );
+
   // En vertical, las pestañas y sus controles (vista dividida, modo foco) viven en VerticalTabs.
   if (vertical) return null;
 
@@ -274,110 +419,22 @@ export const TabBar = memo(function TabBar(props: TabBarProps) {
         >
         {!vertical && tabs.map((t) => {
           const active = t.id === activeId;
-          const status = states[t.id]?.status ?? "connecting";
           const marker = alerted?.has(t.id) && !active ? "alert" : activity.has(t.id) && !active ? "activity" : null;
-          const pane = paneOf.get(t.id);
-          const bc = !!bcIds?.has(t.id);
           return (
-            <div
+            <HTab
               key={t.id}
-              data-tab={t.id}
-              role="tab"
-              aria-selected={active}
-              aria-label={`${tabLabel(tabTitle(t), status, marker, t.readOnly)}${pane ? `, panel ${pane}` : ""}${bc ? ", recibe la difusión" : ""}`}
-              tabIndex={focusId === t.id ? 0 : -1}
-              onMouseDown={(e) => {
-                if (e.button === 1) {
-                  e.preventDefault();
-                  onClose(t.id);
-                } else {
-                  // El clic no enfoca la pestaña: el foco sigue en la terminal (si quedara en la
-                  // pestaña, Supr la cerraría y lo tecleado no llegaría al equipo). El foco por
-                  // teclado (Tab y flechas) no cambia.
-                  if (editing !== t.id) e.preventDefault();
-                  onSelect(t.id);
-                  if (editing !== t.id) drag.begin(e, t.id);
-                  if (e.button === 0 && editing !== t.id) props.onFocusTab?.(t.id);
-                }
-              }}
-              onDoubleClick={() => setEditing(t.id)}
-              onContextMenu={(e) => {
-                e.preventDefault();
-                onSelect(t.id);
-                setMenu({
-                  x: e.clientX,
-                  y: e.clientY,
-                  items: tabMenuItems(t, states[t.id], props, () => setEditing(t.id)),
-                });
-              }}
-              title={`${tabTitle(t)}${t.title ? ` (${t.session.name})` : ""}\nArrastra para mover · doble clic: renombrar · clic derecho: opciones · clic medio: cerrar`}
-              className={`group relative flex items-center gap-2 h-7 pl-3 pr-1 min-w-[128px] max-w-[220px] rounded-t-lg text-[12.5px] cursor-default focus-visible:outline-offset-[-2px] ${
-                drag.dragId === t.id ? "opacity-50" : ""
-              } ${drag.target?.id === t.id ? dropMark(drag.target.after ? "right" : "left") : ""} ${
-                bc ? (active ? "shadow-[inset_0_2px_0_0_var(--bc-mark)]" : "shadow-[inset_0_2px_0_0_var(--warn)]") : ""
-              } ${
-                active
-                  ? "bg-term text-term-fg border border-line border-b-transparent -mb-px"
-                  : "text-muted hover:text-fg hover:bg-hover"
-              }`}
-              // En la pestaña activa el fondo es el del tema de terminal: el aviso de difusión se mezcla con
-              // --term-fg, como el punto de estado (dotColor), para mantener >= 3:1 en cualquier combinación.
-              style={bc && active ? ({ "--bc-mark": "color-mix(in oklab, var(--warn) 60%, var(--term-fg))" } as React.CSSProperties) : undefined}
-            >
-              {pane && (
-                <span
-                  aria-hidden
-                  title={`Panel ${pane} de la vista dividida`}
-                  className={`shrink-0 min-w-4 h-4 px-1 grid place-items-center rounded border text-[10.5px] font-semibold leading-none tabular-nums ${
-                    active ? "border-term-fg/50 text-term-fg" : "border-field-line text-fg"
-                  }`}
-                >
-                  {pane}
-                </span>
-              )}
-              <SessionIcon type={t.session.type} size={13} quick={isQuickSession(t.session)} />
-              {editing === t.id ? (
-                <input
-                  autoFocus
-                  className="field !h-6 !px-1.5 flex-1 min-w-0 !text-[12px]"
-                  defaultValue={tabTitle(t)}
-                  onMouseDown={(e) => e.stopPropagation()}
-                  onFocus={(e) => e.currentTarget.select()}
-                  onBlur={(e) => commit(t.id, e.currentTarget.value)}
-                  aria-label="Nuevo nombre de la pestaña"
-                  onKeyDown={(e) => {
-                    e.stopPropagation();
-                    if (e.key === "Enter") {
-                      e.currentTarget.blur();
-                      keys.focusTab(t.id);
-                    }
-                    if (e.key === "Escape") {
-                      setEditing(null);
-                      keys.focusTab(t.id);
-                    }
-                  }}
-                />
-              ) : (
-                <span className={`truncate flex-1 ${t.title ? "italic" : ""}`}>{tabTitle(t)}</span>
-              )}
-              {t.readOnly && <ReadOnlyMark />}
-              {bc && (
-                <span
-                  title="Recibe lo que envías desde Notas, catálogo y botones (difusión)"
-                  className={`shrink-0 grid place-items-center ${active ? "text-[var(--bc-mark)]" : "text-warn"}`}
-                >
-                  <Radio aria-hidden size={12} />
-                </span>
-              )}
-              {alerted?.has(t.id) && !active ? (
-                <span aria-hidden className="text-[11px] font-semibold text-danger shrink-0" title="Alerta por palabra clave">
-                  ▲
-                </span>
-              ) : activity.has(t.id) && !active && (
-                <span aria-hidden className="w-[3px] h-3.5 rounded-full bg-accent shrink-0" title="Salida nueva sin ver" />
-              )}
-              <TabEnd status={status} active={active} tabIndex={focusId === t.id ? 0 : -1} title={tabTitle(t)} onClose={() => onClose(t.id)} />
-            </div>
+              tab={t}
+              active={active}
+              status={states[t.id]?.status ?? "connecting"}
+              marker={marker}
+              pane={paneOf.get(t.id)}
+              bc={!!bcIds?.has(t.id)}
+              editing={editing === t.id}
+              focusable={focusId === t.id}
+              dragging={drag.dragId === t.id}
+              drop={drag.target?.id === t.id ? (drag.target.after ? "right" : "left") : null}
+              act={act}
+            />
           );
         })}
         </div>
