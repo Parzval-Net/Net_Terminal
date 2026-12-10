@@ -2146,6 +2146,26 @@ Object.assign(scenes, {
   "new-term": async () => { await open("core-sw01"); },
   // Esquema de color por sesión: core-sw01 con el global; fw-perimetro con «Producción» (activa) y router-antiguo con «Laboratorio».
   "new-termtheme": async () => { await open("core-sw01"); await open("router-antiguo"); await open("fw-perimetro"); },
+  // Hoja de atajos (paleta › «atajos»).
+  "new-shortcuts": async () => {
+    await open("core-sw01"); await wait(300); key("k"); await wait(300);
+    typeInto(document.querySelector('[role="dialog"] input'), "atajos"); await wait(300);
+    document.querySelector('[role="dialog"] input').dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await wait(400);
+  },
+  // Buscador de Ajustes: encuentra «Tamaño» y resalta la fila.
+  "new-settingsearch": async () => {
+    await open("core-sw01"); await click("Ajustes"); await wait(300);
+    typeInto(document.querySelector('input[aria-label="Buscar ajuste"]'), "tamano"); await wait(300);
+    document.querySelector('[aria-label="Ajustes encontrados"] button')?.click();
+    await wait(500);
+  },
+  // Pestañas que no caben (ventana angosta con vista dividida): botón con la lista de todas.
+  "new-tablist": async () => {
+    await scenes.split(); await wait(300);
+    document.querySelector('button[aria-label^="Todas las pestañas"]')?.click();
+    await wait(300);
+  },
   // Diálogo de sesión con la galería de esquemas desplegada (selector por sesión).
   "new-sessiontheme": async () => {
     key("n");
