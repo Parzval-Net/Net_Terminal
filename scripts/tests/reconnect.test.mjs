@@ -38,4 +38,15 @@ assert.equal(R.noRetryReason("Proceso terminado (código 255)", "", { line: "sho
 // Un `exit` viejo (salir de un salto anidado hace rato) no explica una caída posterior.
 assert.equal(R.noRetryReason("Proceso terminado (código 255)", "", { line: "exit", at: T0 }, T0 + R.EXIT_WINDOW_MS + 1), null);
 
+// Llave del equipo cambiada: nunca se reintenta (ssh rechaza igual en cada intento), aunque el
+// proceso salga con error; el aviso trae el remedio con el puerto cuando no es 22.
+const changed =
+  "@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@\r\n@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @\r\nHost key verification failed.\r\n";
+assert.equal(R.noRetryReason("Proceso terminado (código 255)", changed, null, T0), "hostkey");
+assert.equal(R.noRetryReason("Proceso terminado (código 255)", "Host key verification failed.\r\n", { line: "exit", at: T0 }, T0), "hostkey");
+assert.match(R.hostKeyMessage("noc@192.0.2.10"), /ssh-keygen -R 192\.0\.2\.10»/);
+assert.match(R.hostKeyMessage("192.0.2.10", 2222), /ssh-keygen -R \[192\.0\.2\.10\]:2222»/);
+assert.match(R.hostKeyMessage("[2001:db8::1]", 22), /ssh-keygen -R 2001:db8::1»/);
+assert.match(R.hostKeyMessage("sw-lab"), /no se reconecta solo/);
+
 console.log("reconnect: OK");

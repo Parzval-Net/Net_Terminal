@@ -1,5 +1,9 @@
 // Cuándo NO reconectar solo tras un cierre (reconexión automática de la pestaña). Reintentar tras
-// un `exit` deliberado devolvía la sesión una y otra vez.
+// un `exit` deliberado devolvía la sesión una y otra vez; con la llave del equipo cambiada, ssh
+// rechaza igual en cada intento.
+
+/** ssh: la llave guardada del equipo no coincide (known_hosts). */
+export const HOSTKEY_CHANGED = /remote host identification has changed|host key verification failed|host key for \S+ has changed/i;
 
 /**
  * Cierres normales que informa el backend (src-tauri/src/connection.rs): el proceso (ssh, shell)
@@ -66,14 +70,26 @@ export function lastSent(id: string): { line: string; at: number } | null {
   return t && t.at ? { line: t.last, at: t.at } : null;
 }
 
-export type NoRetry = "normal" | "exit" | null;
+export type NoRetry = "hostkey" | "normal" | "exit" | null;
 
 /**
  * Por qué no se reconecta solo tras el cierre `reason` (con `tail`, lo último que mostró el equipo),
  * o null si se puede reintentar.
  */
-export function noRetryReason(reason: string, _tail: string, sent: { line: string; at: number } | null, now = Date.now()): NoRetry {
+export function noRetryReason(reason: string, tail: string, sent: { line: string; at: number } | null, now = Date.now()): NoRetry {
+  if (HOSTKEY_CHANGED.test(tail)) return "hostkey";
   if (NORMAL_CLOSE.test(reason.trim())) return "normal";
   if (sent && EXIT_CMD.test(sent.line) && now - sent.at <= EXIT_WINDOW_MS) return "exit";
   return null;
+}
+
+/** Aviso para la llave de equipo cambiada, con el remedio. */
+export function hostKeyMessage(host: string, port?: number | null): string {
+  const h = host.trim().replace(/^.*@/, "").replace(/^\[(.*)\]$/, "$1");
+  const target = port && port !== 22 ? `[${h}]:${port}` : h;
+  return (
+    "La llave del equipo no coincide con la guardada (known_hosts): no se reconecta solo. " +
+    `Si el cambio es esperado (equipo reemplazado o reinstalado), quita la llave antigua con «ssh-keygen -R ${target}» y presiona Enter para reconectar; ` +
+    "si no lo es, puede ser un ataque de intermediario: confírmalo con el administrador antes de conectar"
+  );
 }
