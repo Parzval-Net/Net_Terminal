@@ -59,6 +59,7 @@ import { ConnStatus, Session, Tab, TabState, historyKey, sessionTarget, tabTitle
 import { matchConnect, parseQuick, quickTarget } from "./lib/quickTarget";
 import { closeAllLabel, focusLabel, highlightLabel, historyLabel, isMac, localOsVendor, markHereLabel, modLabel, nextMarkLabel, prevMarkLabel } from "./lib/platform";
 import { presets, resolvePreset, useSystemDark } from "./lib/theme";
+import { clampZoom } from "./lib/wheelZoom";
 import { DataNotices, Settings, logOptions, useSettings } from "./lib/settings";
 import { useAlerts } from "./lib/alerts";
 import { useUpdater } from "./lib/useUpdater";
@@ -1227,6 +1228,7 @@ function Workspace({
     },
     openMarks: (id: string | undefined = activeId ?? undefined) => id && controllers.current.get(id)?.openMarks(),
     setAutoMark: (autoMarkCommands: boolean) => update({ autoMarkCommands }),
+    zoomFont: (dir: 1 | -1) => update((s) => ({ fontSize: clampZoom(s.fontSize, dir) })),
     toggleReadOnly: (id: string | undefined = activeId ?? undefined) => {
       const t = tabs.find((x) => x.id === id);
       if (!t) return;
@@ -1545,6 +1547,7 @@ function Workspace({
               catalog={catalog}
               readOnly={t.readOnly}
               onAutoMark={h.setAutoMark}
+              onZoom={h.zoomFont}
             />
             );
           })}

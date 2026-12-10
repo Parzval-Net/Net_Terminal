@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { shortcutFor } from "./platform";
+import { ZOOM_DEFAULT, clampZoom } from "./wheelZoom";
 import type { Settings } from "./settings";
 import type { Tab } from "../types";
 
@@ -105,11 +106,11 @@ export function useShortcuts(a: ShortcutActions) {
         case "prevTab":
           return cycle(-1);
         case "zoomIn":
-          return a.update((s) => ({ fontSize: Math.min(s.fontSize + 1, 28) }));
+          return a.update((s) => ({ fontSize: clampZoom(s.fontSize, 1) }));
         case "zoomOut":
-          return a.update((s) => ({ fontSize: Math.max(s.fontSize - 1, 9) }));
+          return a.update((s) => ({ fontSize: clampZoom(s.fontSize, -1) }));
         case "zoomReset":
-          return a.update({ fontSize: 13 });
+          return a.update({ fontSize: ZOOM_DEFAULT });
       }
     };
     window.addEventListener("keydown", onKey);

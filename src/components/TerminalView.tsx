@@ -18,6 +18,7 @@ import { StreamHighlighter, compile, effectiveRules } from "../lib/highlight";
 import { backspaceMode, backspaceSeq, translateBackspace } from "../lib/backspace";
 import { isMac, modLabel, shortcutFor } from "../lib/platform";
 import { paneBodyStyle } from "../lib/split";
+import { attachWheelZoom } from "../lib/wheelZoom";
 import { credStatus, needsUnlock } from "../lib/credentials";
 import { VaultUnlock } from "./VaultUnlock";
 import { SCP_EXIT_EVENT, type ScpExit } from "../lib/scpVerify";
@@ -166,6 +167,8 @@ interface Props {
   readOnly?: boolean;
   /** Enciende o apaga "Marcar cada comando al enviarlo" (ajuste global; también está en el diálogo de Marcadores). */
   onAutoMark?: (on: boolean) => void;
+  /** Ctrl+rueda (⌘+rueda en macOS) sobre la terminal: +1 agranda la fuente y -1 la achica (ver lib/wheelZoom). */
+  onZoom?: (dir: 1 | -1) => void;
 }
 
 /** Lista de sugerencias (Ctrl+. por defecto, configurable). */
@@ -208,7 +211,7 @@ const dim = (s: string) => `\x1b[2m${s}\x1b[0m`;
 export const hasVisibleText = (text: string) =>
   /\S/.test(text.replace(/\x1b(?:\[[0-9;?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)?|[@-Z\\-_]|[()][0-9A-Za-z])/g, "").replace(/[\x00-\x1f\x7f]/g, " "));
 
-export const TerminalView = memo(function TerminalView({ id, session, active, visible = active, rect, onFocusPane, settings, theme, onStatus, onLog, logPath, onActivity, onEnableLegacy, onScreenHint, register, onFindState, catalog, readOnly = false, onAutoMark }: Props) {
+export const TerminalView = memo(function TerminalView({ id, session, active, visible = active, rect, onFocusPane, settings, theme, onStatus, onLog, logPath, onActivity, onEnableLegacy, onScreenHint, register, onFindState, catalog, readOnly = false, onAutoMark, onZoom }: Props) {
   const screenHintRef = useRef(onScreenHint);
   screenHintRef.current = onScreenHint;
   // "Visible" decide WebGL y el aviso de actividad; "active" (foco) decide el teclado.
@@ -257,6 +260,8 @@ export const TerminalView = memo(function TerminalView({ id, session, active, vi
   const roSent = useRef(false);
   const onAutoMarkRef = useRef(onAutoMark);
   onAutoMarkRef.current = onAutoMark;
+  const onZoomRef = useRef(onZoom);
+  onZoomRef.current = onZoom;
   const [query, setQuery] = useState("");
   /** Coincidencias de la búsqueda (posición actual y total); el addon solo las cuenta con decoraciones. */
   const [found, setFound] = useState<{ index: number; count: number } | null>(null);
@@ -1193,6 +1198,12 @@ export const TerminalView = memo(function TerminalView({ id, session, active, vi
       if (settingsRef.current.rightClickPaste) paste();
     };
     hostRef.current!.addEventListener("contextmenu", onContextMenu);
+    // Ctrl+rueda (⌘+rueda en macOS): zoom de la fuente. Con reporte de ratón activo la rueda es de la aplicación.
+    const detachWheelZoom = attachWheelZoom(hostRef.current!, window, {
+      isMac,
+      blocked: () => term.modes.mouseTrackingMode !== "none",
+      onStep: (dir) => onZoomRef.current?.(dir),
+    });
 
     let frame = 0;
     const observer = new ResizeObserver(() => {
@@ -1332,6 +1343,7 @@ export const TerminalView = memo(function TerminalView({ id, session, active, vi
       suggestRef.current = null;
       host.removeEventListener("contextmenu", onContextMenu);
       host.removeEventListener("paste", onNativePaste, true);
+      detachWheelZoom();
       invoke("disconnect", { id: connIdRef.current }).catch(() => {});
       forgetTermSize(id);
       term.dispose();
