@@ -34,6 +34,7 @@ import { ConfirmDialog } from "./components/ConfirmDialog";
 import { hopCloseNote, runningHops } from "./lib/hopRegistry";
 import { CloseManyMessage } from "./components/CloseManyMessage";
 import { CloseScope, summarizeClose, tabsToClose } from "./lib/closeAll";
+import { CloseRequest, cancelAppClose, quitApp, setAppCloseHandler, shouldAskOnQuit } from "./lib/appClose";
 import { panelClass } from "./components/PanelResize";
 import { CommandsPanel } from "./components/CommandsPanel";
 import { vendorFor } from "./lib/vendorFor";
@@ -204,6 +205,8 @@ function Workspace({
     danger?: boolean;
     defaultCancel?: boolean;
     action: () => void;
+    /** Al cancelar (o cerrar el aviso sin confirmar). */
+    cancel?: () => void;
   } | null>(null);
   const [template, setTemplate] = useState<{ text: string; then: (filled: FilledTemplate) => void } | null>(null);
   const [sessions, setSessions] = useState<Session[]>([]);
@@ -633,6 +636,31 @@ function Workspace({
       action: run,
     });
   };
+
+  /**
+   * Salir de la app (⌘Q, la X de la ventana, Alt+F4, menú Salir): el mismo aviso de "Cerrar todas",
+   * más lo que corre en el backend. Sin nada activo sale directo (ver lib/appClose.ts).
+   */
+  const onAppClose = (req: CloseRequest) => {
+    const summary = summarizeClose(tabs, states);
+    const bc = getBroadcastRun();
+    const ui = { broadcast: !!bc?.running, lab: isLabRunning() };
+    if (!shouldAskOnQuit(summary, req.activity, ui, settings.confirmClose)) return void quitApp();
+    setConfirm({
+      title: "¿Salir de NetTerminal?",
+      message: (
+        <CloseManyMessage scope="all" summary={summary} broadcast={ui.broadcast} split={false} toolsOpen={false} quit={{ ...req.activity, lab: ui.lab }} />
+      ),
+      label: "Salir",
+      danger: true,
+      defaultCancel: true,
+      action: () => void quitApp(),
+      cancel: () => void cancelAppClose(req.seq),
+    });
+  };
+  const appCloseRef = useRef(onAppClose);
+  appCloseRef.current = onAppClose;
+  useEffect(() => setAppCloseHandler((req) => appCloseRef.current(req)), []);
 
   // ---------- Difusión (envío a varias sesiones) ----------
   const bcTarget = useBroadcastTarget();
@@ -1711,7 +1739,10 @@ function Workspace({
           confirmLabel={confirm.label}
           danger={confirm.danger}
           defaultCancel={confirm.defaultCancel}
-          onCancel={() => setConfirm(null)}
+          onCancel={() => {
+            confirm.cancel?.();
+            setConfirm(null);
+          }}
           onConfirm={() => {
             confirm.action();
             setConfirm(null);

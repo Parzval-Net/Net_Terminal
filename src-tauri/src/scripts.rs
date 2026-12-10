@@ -1161,6 +1161,11 @@ impl ScriptRunner {
         )
     }
 
+    /// Scripts en ejecución.
+    pub fn active(&self) -> usize {
+        lock(&self.running).len()
+    }
+
     /// Ejecución que tiene tomada la sesión, si hay una.
     pub fn owner(&self, conn: &str) -> Option<String> {
         lock(&self.owners).get(conn).cloned()

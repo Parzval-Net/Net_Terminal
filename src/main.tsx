@@ -3,9 +3,12 @@ import App from "./App";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { DataGate } from "./components/DataGate";
 import { prefetchSettings } from "./lib/settings";
+import { installAppClose } from "./lib/appClose";
 
 // Los ajustes se piden ya, en paralelo con el estado de la carpeta cifrada que consulta DataGate.
 prefetchSettings();
+// Confirmación al cerrar la app: escucha desde antes de montar (con la carpeta cifrada bloqueada sale directo).
+installAppClose();
 
 // Sin StrictMode: el doble montaje en desarrollo abriría cada conexión dos veces.
 // ErrorBoundary: un error al dibujar muestra la pantalla de recuperación en vez de una ventana en blanco.
