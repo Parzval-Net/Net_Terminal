@@ -166,6 +166,21 @@ const ch = (imp) => B.settingsPatch(base, { sessions: [], folders: [], settings:
     }
     assert.ok(P.contrast(th.foreground, th.selectionBackground) >= 4.5, `${id}: texto seleccionado`);
   }
+  // «Cálido oscuro»: paleta propia en lugar de Monokai (sin licencia verificable). Conserva el id para no
+  // perder la elección guardada, no usa el nombre ni los colores característicos de Monokai y tiene AA.
+  {
+    const p = T.presets.find((x) => x.id === "monokai");
+    assert.ok(p && p.dark, "el id se conserva");
+    assert.equal(p.name, "Cálido oscuro");
+    assert.ok(!T.presets.some((x) => /monokai/i.test(x.name)), "sin el nombre Monokai a la vista");
+    const th = p.theme;
+    const all = Object.values(th).map((v) => String(v).toLowerCase());
+    for (const c of ["#272822", "#f8f8f2", "#f92672", "#a6e22e", "#66d9ef", "#ae81ff", "#a1efe4", "#f4bf75", "#75715e"]) assert.ok(!all.includes(c), `sin ${c} de Monokai`);
+    for (const k of ["foreground", "cursor", "red", "green", "yellow", "blue", "magenta", "cyan", "white", "brightBlack", "brightRed", "brightGreen", "brightYellow", "brightBlue", "brightMagenta", "brightCyan", "brightWhite"]) {
+      assert.ok(P.contrast(th[k], th.background) >= 4.5, `cálido: ${k} ${th[k]} contraste ${P.contrast(th[k], th.background).toFixed(2)} < 4,5 (AA)`);
+    }
+    assert.ok(P.contrast(th.foreground, th.selectionBackground) >= 4.5, "cálido: texto seleccionado");
+  }
   // El XML de SecureCRT no tiene dónde llevar el esquema: no se escribe ni rompe nada.
   const xml = X.sessionsToXml([{ id: "a", name: "core-sw01", type: "ssh", host: "192.0.2.1", term_theme: "produccion", created_at: "" }]);
   assert.ok(xml.includes("core-sw01") && !xml.includes("produccion"));

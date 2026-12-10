@@ -7,7 +7,13 @@ export const PALETAS = [
   { presets: "Dracula", repo: "https://github.com/dracula/dracula-theme", license: "MIT", copyright: "Copyright (c) 2023 Dracula Theme" },
   { presets: "Nord", repo: "https://github.com/nordtheme/nord", license: "MIT", copyright: "Copyright © 2016-present Sven Greb" },
   { presets: "One Dark", repo: "https://github.com/atom/one-dark-syntax", license: "MIT", copyright: "Copyright (c) 2016 GitHub Inc." },
-  { presets: "Gruvbox", repo: "https://github.com/morhetz/gruvbox", license: "MIT/X11", copyright: "ver el archivo LICENSE del repositorio" },
+  {
+    presets: "Gruvbox",
+    repo: "https://github.com/morhetz/gruvbox",
+    license: "MIT/X11",
+    copyright: "Autor: morhetz (sin línea de copyright publicada)",
+    nota: "El repositorio no tiene archivo LICENSE: el README declara MIT/X11 y package.json «MIT», sin línea de copyright. Se atribuye al autor que figura en colors/gruvbox.vim; si el autor publica una línea de copyright, se reemplaza aquí.",
+  },
   {
     presets: "Tokyo Night",
     repo: "https://github.com/folke/tokyonight.nvim",
@@ -26,17 +32,10 @@ export const PALETAS = [
     copyright: "Copyright (c) 2019 sainnhe",
     nota: "Colores de palette.md (contraste medio). La asignación a los 16 colores ANSI es de NetTerminal.",
   },
-  {
-    presets: "Monokai",
-    repo: "https://github.com/alacritty/alacritty-theme (themes/monokai.toml)",
-    license: "sin licencia verificada",
-    copyright: "—",
-    nota: "El repositorio de origen es Apache-2.0 pero no declara la licencia de cada tema, y no se encontró una licencia propia de la paleta Monokai. Pendiente de decisión.",
-  },
 ];
 
 /** Sin tercero: paletas de NetTerminal. */
-export const PROPIAS = "NetTerminal oscuro y claro, Clásico, Fósforo verde, Ámbar, Producción y Laboratorio";
+export const PROPIAS = "NetTerminal oscuro y claro, Clásico, Fósforo verde, Ámbar, Cálido oscuro, Producción y Laboratorio";
 
 export const TITULO = "## Paletas de color";
 
