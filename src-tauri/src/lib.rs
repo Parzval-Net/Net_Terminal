@@ -1508,6 +1508,12 @@ pub fn run() {
                 crypt,
             });
             datamode::install_notifier(app.handle());
+            {
+                let app = app.handle().clone();
+                logfile::set_notifier(std::sync::Arc::new(move |issue| {
+                    let _ = app.emit("log-issue", issue);
+                }));
+            }
             // Bloqueo automático de la bóveda según los ajustes guardados, sin esperar a la interfaz
             // (que lo vuelve a enviar al cargar; si no llega, igual queda aplicado).
             {

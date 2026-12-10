@@ -92,6 +92,8 @@ export const tabTitle = (t: Tab) => t.title?.trim() || t.session.name;
 export interface TabState {
   status: ConnStatus;
   logPath: string | null;
+  /** El log no se puede escribir (disco lleno, sin permiso): motivo. Se borra al retomarse o detenerse. */
+  logError?: string | null;
 }
 
 /** Descripción corta del destino: user@host:port, COM3 · 9600 8N1, etc. */

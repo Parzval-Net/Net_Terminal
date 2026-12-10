@@ -885,10 +885,12 @@ impl ConnectionManager {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
         // Reconexión: se sigue escribiendo en el mismo archivo para no fragmentar la evidencia
         // de una ventana de cambio. Solo se acepta un .log que ya exista en la carpeta de logs.
-        let writer = match resume.and_then(|p| resumable_log(dir, Path::new(p))) {
+        let mut writer = match resume.and_then(|p| resumable_log(dir, Path::new(p))) {
             Some(prev) => LogWriter::resume(&prev, dir, opts, vars)?,
             None => LogWriter::create(dir, opts, vars)?,
         };
+        // Si el disco se llena o falta permiso, la interfaz lo muestra en vez de dejar de grabar en silencio.
+        writer.watch(id, crate::logfile::notifier());
         let path = writer.path().to_string_lossy().into_owned();
         *lock(&log) = Some(writer);
         Ok(Some(path))

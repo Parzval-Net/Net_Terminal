@@ -320,13 +320,26 @@ function Workspace({
       listen<string>("datacrypt-damaged", (e) =>
         toast(`Un archivo cifrado estaba dañado y se apartó (sigue cifrado): ${e.payload}. Se siguió en un archivo nuevo; detalle en Ajustes › Credenciales.`, "error"),
       ),
+      // El log de una pestaña no se puede escribir (disco lleno, sin permiso): aviso una vez y marca en la barra de estado.
+      listen<{ conn: string; session: string; path: string; error: string | null }>("log-issue", (e) => {
+        const { conn, session, path, error } = e.payload;
+        const id = [...controllers.current.entries()].find(([, c]) => c.connId() === conn)?.[0];
+        if (id) setStates((s) => (s[id] ? { ...s, [id]: { ...s[id], logError: error } } : s));
+        const file = path.split(/[\\/]/).pop();
+        toast(
+          error
+            ? `Log de ${session}: no se pudo grabar en ${file} (${error}). Se reintenta solo; lo que llegue mientras tanto no queda en el archivo.`
+            : `Log de ${session}: se retomó la grabación en ${file}. El archivo marca el lapso que no se grabó.`,
+          error ? "error" : "info",
+        );
+      }),
       // Carpeta cifrada bloqueada con «Detener las grabaciones de log al bloquear»: las pestañas lo reflejan.
       listen<string[]>("logs-stopped", (e) => {
         const conns = new Set(e.payload);
         const ids = [...controllers.current.entries()].filter(([, c]) => conns.has(c.connId())).map(([id]) => id);
         setStates((s) => {
           const next = { ...s };
-          for (const id of ids) if (next[id]) next[id] = { ...next[id], logPath: null };
+          for (const id of ids) if (next[id]) next[id] = { ...next[id], logPath: null, logError: null };
           return next;
         });
         if (ids.length) toast(ids.length === 1 ? "Se detuvo 1 grabación de log al bloquear." : `Se detuvieron ${ids.length} grabaciones de log al bloquear.`);
@@ -489,7 +502,7 @@ function Workspace({
   };
 
   const onLog = useCallback((id: string, path: string | null) => {
-    setStates((s) => (s[id] ? { ...s, [id]: { ...s[id], logPath: path } } : s));
+    setStates((s) => (s[id] ? { ...s, [id]: { ...s[id], logPath: path, logError: null } } : s));
   }, []);
 
   const onStatus = useCallback((id: string, status: ConnStatus) => {
@@ -1047,13 +1060,13 @@ function Workspace({
     // Sesión cerrada: apagar el log solo evita que se reanude al reconectar.
     if (!enabled && states[activeId]?.status !== "connected") {
       const id = activeId;
-      setStates((s) => (s[id] ? { ...s, [id]: { ...s[id], logPath: null } } : s));
+      setStates((s) => (s[id] ? { ...s, [id]: { ...s[id], logPath: null, logError: null } } : s));
       return;
     }
     try {
       const path = await setLogging(ctrl.connId(), enabled, logOptions(settings));
       const id = activeId;
-      setStates((s) => (s[id] ? { ...s, [id]: { ...s[id], logPath: path } } : s));
+      setStates((s) => (s[id] ? { ...s, [id]: { ...s[id], logPath: path, logError: null } } : s));
     } catch (err) {
       toastFail("activar el log", err);
     }
