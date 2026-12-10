@@ -34,7 +34,8 @@ export interface ActionsCtx {
   /** Datos OUI (por defecto se cargan bajo demanda, como en Topología). */
   oui?: () => Promise<OuiLookup>;
   /** Avisa a Notas que una nota cambió. */
-  noteSaved?: (name: string) => void;
+  /** `appended`: el trozo exacto que agregó append_note (Notas lo une con cambios sin guardar). */
+  noteSaved?: (name: string, appended?: string) => void;
 }
 
 const str = (v: unknown, max = 4096) => (typeof v === "string" ? v.slice(0, max) : "");
@@ -222,7 +223,7 @@ export async function answerAction(kind: string, args: Record<string, unknown>, 
       releaseClaim(str(args.token, 64));
       return true;
     case "note_saved":
-      ctx.noteSaved?.(str(args.name, 128));
+      ctx.noteSaved?.(str(args.name, 128), typeof args.appended === "string" ? args.appended : undefined);
       return true;
     default:
       return undefined;

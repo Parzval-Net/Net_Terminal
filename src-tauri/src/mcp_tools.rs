@@ -1956,8 +1956,10 @@ fn append_note(ctx: &Ctx, host: &dyn Host, a: &Args) -> Result<Out, String> {
         return Err(format!("La nota quedaría sobre {MAX_NOTE_TOTAL} caracteres: crea una nota nueva"));
     }
     let sep = if now.is_empty() || now.ends_with('\n') { "" } else { "\n" };
-    crate::notes::save(&host.notes_dir(), name, &format!("{now}{sep}{text}\n"))?;
-    let _ = host.query_ui("note_saved", json!({ "name": name }));
+    let appended = format!("{sep}{text}\n");
+    crate::notes::save(&host.notes_dir(), name, &format!("{now}{appended}"))?;
+    // Con el trozo exacto, Notas (si tiene la nota abierta con cambios sin guardar) lo une sin pisarlo.
+    let _ = host.query_ui("note_saved", json!({ "name": name, "appended": appended }));
     host.activity(NOTE_APPEND_TOOL, name, "Agregar a la nota", true);
     Ok(json_out(json!({ "note": name, "appendedChars": text.chars().count(), "totalChars": now.chars().count() + sep.len() + text.chars().count() + 1 })))
 }
@@ -3487,6 +3489,9 @@ mod tests {
         call_ok(&acts(), &h, NOTE_APPEND_TOOL, json!({ "name": "red", "text": "Gi1/0/2 va al borde" }));
         assert_eq!(std::fs::read_to_string(h.notes_dir().join("red.txt")).unwrap(), "Comunidad: snmp-server community ComunidadSecreta RO\nGi1/0/1 va al core\nGi1/0/2 va al borde\n");
         assert_eq!(h.asked.lock().unwrap()[0], (NOTE_APPEND_TOOL.to_string(), "Gi1/0/2 va al borde".to_string()));
+        // Notas recibe el trozo exacto agregado para unirlo con cambios sin guardar.
+        let saved = h.queries.lock().unwrap().iter().find(|(k, _)| k == "note_saved").unwrap().1.clone();
+        assert_eq!((saved["name"].as_str(), saved["appended"].as_str()), (Some("red"), Some("Gi1/0/2 va al borde\n")));
         for name in ["protegida", "vieja", "no-existe"] {
             assert!(call_err(&acts(), &h, NOTE_APPEND_TOOL, json!({ "name": name, "text": "x" })).contains("No existe"), "{name}");
         }

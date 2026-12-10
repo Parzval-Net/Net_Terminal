@@ -144,7 +144,7 @@ export function useMcp({ settings, tabs, states, controllers, catalog, monitors,
                   return t ? { tab: t, connected: c.states[t.id]?.status === "connected" } : undefined;
                 },
                 onTopo: (f: (t: Topology) => Topology) => c.update((s) => ({ topology: f(s.topology) })),
-                noteSaved: (name) => window.dispatchEvent(new CustomEvent("nt-note-saved", { detail: { name } })),
+                noteSaved: (name, appended) => window.dispatchEvent(new CustomEvent("nt-note-saved", { detail: { name, appended } })),
               }),
             )
             .then((data) => {
