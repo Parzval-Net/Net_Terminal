@@ -32,6 +32,9 @@ const sessions = [
   created_at: new Date(now - i * 86400000).toISOString(),
   // Demo: una sesión con contraseña guardada (indicador de llave en la barra de estado).
   ...(name === "sw-acceso-norte" ? { save_password: true } : {}),
+  // ?scene=new-termtheme: producción (fondo rojizo) y laboratorio (verde) por sesión, además del esquema global.
+  ...(new URLSearchParams(location.search).get("scene") === "new-termtheme" && name === "fw-perimetro" ? { term_theme: "produccion" } : {}),
+  ...(new URLSearchParams(location.search).get("scene") === "new-termtheme" && name === "router-antiguo" ? { term_theme: "laboratorio" } : {}),
 }));
 
 // ?nodist=1: dist-sw01 sin sesión guardada (solo se alcanza saltando desde core-sw01): la ruta es core-sw01 › dist-sw01 › sw-acceso-01.
@@ -1965,7 +1968,7 @@ Object.assign(scenes, {
     await click("Nueva sesión");
     await wait(300);
     const d = [...document.querySelectorAll("details")].find((x) => x.textContent.includes("Túneles SSH"));
-    if (d) d.open = true;
+    if (d) { d.open = true; d.scrollIntoView({ block: "end" }); }
     await click("Agregar túnel");
     await click("Agregar túnel");
     const pw = [...document.querySelectorAll("label")].find((l) => l.textContent.trim().startsWith("Guardar contraseña"))?.querySelector("input");
@@ -2132,6 +2135,16 @@ Object.assign(scenes, {
   },
   // Terminal con comandos marcados (?automark=1) y resaltado de la pestaña: la escena de shoot.mjs teclea y luego llama a __newScene.
   "new-term": async () => { await open("core-sw01"); },
+  // Esquema de color por sesión: core-sw01 con el global; fw-perimetro con «Producción» (activa) y router-antiguo con «Laboratorio».
+  "new-termtheme": async () => { await open("core-sw01"); await open("router-antiguo"); await open("fw-perimetro"); },
+  // Diálogo de sesión con la galería de esquemas desplegada (selector por sesión).
+  "new-sessiontheme": async () => {
+    key("n");
+    await wait(300);
+    const d = [...document.querySelectorAll("details")].find((x) => x.textContent?.includes("Esquema de color de la terminal"));
+    if (d) { d.open = true; d.scrollIntoView({ block: "end" }); }
+    await wait(300);
+  },
   // Pestaña en solo lectura: candado en la pestaña y en la barra de estado.
   "new-readonly": async () => {
     await open("ar-wan01"); await open("core-sw01");

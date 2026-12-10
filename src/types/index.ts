@@ -22,6 +22,8 @@ export interface Session {
   flow_control?: "none" | "software" | "hardware";
   /** Perfil de resaltado: "default" (según ajustes), "off" o id de fabricante. */
   highlight?: string;
+  /** Esquema de color de la terminal de esta sesión (id de un preset); sin valor, el de Ajustes. Solo afecta al panel de la terminal. */
+  term_theme?: string;
   /** Comandos que se envían al conectar (uno por línea). */
   on_connect?: string;
   /** Qué envía Enter: "cr" (por defecto), "lf" o "crlf". */

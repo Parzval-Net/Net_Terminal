@@ -1006,11 +1006,11 @@ const EXEC_PROMPTS = {
   }
 }
 
-// ---------- Color de la sugerencia: se ve y se distingue en los 17 temas ----------
+// ---------- Color de la sugerencia: se ve y se distingue en todos los temas ----------
 
 {
   const { presets } = await import("../../src/lib/theme.ts");
-  assert.equal(presets.length, 17);
+  assert.ok(presets.length >= 19, "17 originales y los de Producción y Laboratorio");
   const rows = [];
   for (const p of presets) {
     const t = p.theme;

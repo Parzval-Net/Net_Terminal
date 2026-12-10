@@ -12,6 +12,8 @@ import { normPath } from "../lib/folders";
 import { useDragResize } from "../lib/useDragResize";
 import { CredStatus, MASK, credStatus, needsUnlock, storageLabel } from "../lib/credentials";
 import { VaultUnlock } from "./VaultUnlock";
+import { SchemePicker } from "./SchemeGallery";
+import type { TermPreset } from "../lib/theme";
 import {
   BAUDS,
   DATA_BITS,
@@ -34,6 +36,11 @@ interface Props {
   title?: string;
   defaultFolder?: string;
   folders: string[];
+  /** Esquemas de color de la terminal que se pueden elegir para la sesión. */
+  termPresets: TermPreset[];
+  /** Esquema que se usa sin elegir uno (el de Ajustes) y la fuente de las muestras. */
+  termFallback: TermPreset;
+  font: string;
   onClose: () => void;
   onSave: (s: Session, connect: boolean, cred: CredChange) => void;
 }
@@ -44,7 +51,7 @@ const ENCODINGS: [string, string][] = [
   ["windows-1252", "Windows-1252"],
 ];
 
-export function SessionModal({ initial, title, defaultFolder, folders, onClose, onSave }: Props) {
+export function SessionModal({ initial, title, defaultFolder, folders, termPresets, termFallback, font, onClose, onSave }: Props) {
   const [s, setS] = useState<Session>(
     initial ?? {
       id: "",
@@ -126,7 +133,9 @@ export function SessionModal({ initial, title, defaultFolder, folders, onClose, 
     if (pw.action === "set" && /[\r\n\0]/.test(pw.password)) return setError("La contraseña no puede contener saltos de línea");
     if (pw.action === "set" && new TextEncoder().encode(pw.password).length > 1024) return setError("La contraseña es demasiado larga");
     const save_password = s.type !== "local" && s.save_password ? true : undefined;
-    onSave({ ...s, name, folder: normPath(s.folder) || undefined, tunnels, save_password }, connect, pw);
+    // Un esquema que ya no existe se quita (la sesión vuelve al de Ajustes).
+    const term_theme = termPresets.some((p) => p.id === s.term_theme) ? s.term_theme : undefined;
+    onSave({ ...s, name, folder: normPath(s.folder) || undefined, tunnels, save_password, term_theme }, connect, pw);
   };
 
   const remote = s.type === "ssh" || s.type === "telnet" || s.type === "raw";
@@ -453,6 +462,14 @@ export function SessionModal({ initial, title, defaultFolder, folders, onClose, 
               </label>
             </div>
           )}
+
+          <SchemePicker
+            value={s.term_theme}
+            presets={termPresets}
+            fallback={termFallback}
+            font={font}
+            onChange={(id) => set("term_theme", id)}
+          />
         </div>
 
         <footer className="shrink-0 flex items-center justify-end gap-2 px-5 py-3 border-t border-line">

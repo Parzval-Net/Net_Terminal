@@ -58,7 +58,7 @@ import { listen } from "@tauri-apps/api/event";
 import { ConnStatus, Session, Tab, TabState, historyKey, sessionTarget, tabTitle } from "./types";
 import { matchConnect, parseQuick, quickTarget } from "./lib/quickTarget";
 import { closeAllLabel, focusLabel, highlightLabel, historyLabel, isMac, localOsVendor, markHereLabel, modLabel, nextMarkLabel, prevMarkLabel } from "./lib/platform";
-import { presets, resolvePreset, useSystemDark } from "./lib/theme";
+import { presets, resolvePreset, sessionPreset, useSystemDark } from "./lib/theme";
 import { clampZoom } from "./lib/wheelZoom";
 import { DataNotices, Settings, logOptions, useSettings } from "./lib/settings";
 import { useAlerts } from "./lib/alerts";
@@ -250,9 +250,7 @@ function Workspace({
   useEffect(() => {
     const root = document.documentElement;
     root.dataset.theme = dark ? "dark" : "light";
-    root.style.setProperty("--term-bg", String(preset.theme.background));
-    root.style.setProperty("--term-fg", String(preset.theme.foreground));
-  }, [dark, preset]);
+  }, [dark]);
 
   useEffect(() => {
     const un = listen("open-settings", () => setSettingsOpen(true));
@@ -515,6 +513,13 @@ function Workspace({
     [],
   );
   const activeTab = tabs.find((t) => t.id === activeId);
+  // La pestaña activa se funde con su terminal: toma los colores del esquema de su sesión, si lo fija.
+  const activePreset = sessionPreset(activeTab?.session.term_theme, preset);
+  useEffect(() => {
+    const root = document.documentElement;
+    root.style.setProperty("--term-bg", String(activePreset.theme.background));
+    root.style.setProperty("--term-fg", String(activePreset.theme.foreground));
+  }, [activePreset]);
   const activeCtrl = () => (activeId ? controllers.current.get(activeId) : undefined);
   const activeConnected = !!activeTab && states[activeTab.id]?.status === "connected";
 
@@ -972,6 +977,13 @@ function Workspace({
       // "Guardar como sesión…": la pestaña abierta pasa a ser la sesión guardada (sin reconectar).
       const tabId = modal?.tabId;
       if (tabId) setTabs((ts) => ts.map((t) => (t.id === tabId ? { ...t, session: saved } : t)));
+      // El esquema de color se ve al instante en las pestañas abiertas de esta sesión (sin reconectar).
+      else
+        setTabs((ts) =>
+          ts.some((t) => t.session.id === saved.id && t.session.term_theme !== saved.term_theme)
+            ? ts.map((t) => (t.session.id === saved.id ? { ...t, session: { ...t.session, term_theme: saved.term_theme } } : t))
+            : ts,
+        );
       setModal(null);
       if (connect && !tabId) openTab(saved);
     } catch (err) {
@@ -1535,7 +1547,7 @@ function Workspace({
               rect={pane >= 0 ? paneRect(split!.layout, pane) : undefined}
               onFocusPane={setActiveId}
               settings={settings}
-              theme={preset.theme}
+              theme={sessionPreset(t.session.term_theme, preset).theme}
               onStatus={onStatus}
               onLog={onLog}
               logPath={states[t.id]?.logPath ?? null}
@@ -1679,6 +1691,9 @@ function Workspace({
           title={modal.tabId ? "Guardar como sesión" : undefined}
           defaultFolder={modal.folder}
           folders={folders}
+          termPresets={presets}
+          termFallback={preset}
+          font={settings.fontFamily}
           onClose={() => setModal(null)}
           onSave={saveSession}
         />

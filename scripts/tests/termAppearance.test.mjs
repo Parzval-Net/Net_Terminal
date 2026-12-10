@@ -129,4 +129,35 @@ const ch = (imp) => B.settingsPatch(base, { sessions: [], folders: [], settings:
   assert.deepEqual(t.steps, [1]);
 }
 
+// ---------- 3. Esquema de terminal por sesión ----------
+{
+  const T = await import("../../src/lib/theme.ts");
+  const P = await import("../../src/lib/hlPalette.ts");
+  const X = await import("../../src/lib/sessionXml.ts");
+  const ids = T.presets.map((p) => p.id);
+  assert.equal(new Set(ids).size, ids.length, "ids únicos");
+  const glob = T.resolvePreset("auto", true);
+  assert.equal(T.sessionPreset(undefined, glob), glob, "sin esquema propio: el global");
+  assert.equal(T.sessionPreset("", glob), glob);
+  assert.equal(T.sessionPreset("no-existe", glob), glob, "un id desconocido vuelve al global");
+  assert.equal(T.sessionPreset("produccion", glob).id, "produccion");
+  assert.equal(T.sessionPreset("produccion", glob), T.sessionPreset("produccion", glob), "objeto estable (TerminalView es memo)");
+  // Presets nuevos: fondo rojizo y verdoso, con contraste AA en el texto y en todos los ANSI de color.
+  for (const id of ["produccion", "laboratorio"]) {
+    const p = T.presets.find((x) => x.id === id);
+    assert.ok(p && p.dark, id);
+    const th = p.theme;
+    const [r, g, b] = P.parseColor(th.background);
+    if (id === "produccion") assert.ok(r > g && r > b, "fondo rojizo");
+    else assert.ok(g > r && g > b, "fondo verdoso");
+    for (const [name, c] of Object.entries({ foreground: th.foreground, cursor: th.cursor, red: th.red, green: th.green, yellow: th.yellow, blue: th.blue, magenta: th.magenta, cyan: th.cyan, white: th.white, brightBlack: th.brightBlack, brightRed: th.brightRed, brightGreen: th.brightGreen, brightYellow: th.brightYellow, brightBlue: th.brightBlue, brightMagenta: th.brightMagenta, brightCyan: th.brightCyan, brightWhite: th.brightWhite })) {
+      assert.ok(P.contrast(c, th.background) >= 4.5, `${id}: ${name} ${c} contraste ${P.contrast(c, th.background).toFixed(2)} < 4,5 (AA)`);
+    }
+    assert.ok(P.contrast(th.foreground, th.selectionBackground) >= 4.5, `${id}: texto seleccionado`);
+  }
+  // El XML de SecureCRT no tiene dónde llevar el esquema: no se escribe ni rompe nada.
+  const xml = X.sessionsToXml([{ id: "a", name: "core-sw01", type: "ssh", host: "192.0.2.1", term_theme: "produccion", created_at: "" }]);
+  assert.ok(xml.includes("core-sw01") && !xml.includes("produccion"));
+}
+
 console.log("termAppearance: OK");

@@ -199,6 +199,27 @@ export const presets: TermPreset[] = [
     dark: false,
     theme: t("#fdf6e3", "#657b83", "#586e75", "#eee8d5", solarizedAnsi),
   },
+  {
+    // Paleta propia de NetTerminal para distinguir de un vistazo las pestañas de producción: fondo rojo
+    // oscuro. Texto y colores ANSI con 4,5:1 o más contra el fondo (WCAG AA; lo comprueba una prueba).
+    id: "produccion",
+    name: "Producción",
+    dark: true,
+    theme: t("#2a1014", "#f7e9e9", "#ffd0d0", "#6a2a34", [
+      "#4a2229", "#ff9393", "#8fe3a0", "#f2d27a", "#92b9ff", "#e8a3ea", "#80dcdc", "#f0dede",
+      "#b38990", "#ffb0b0", "#b0f0bd", "#ffe6a0", "#b3cfff", "#f4c2f5", "#a6eded", "#ffffff",
+    ]),
+  },
+  {
+    // Paleta propia de NetTerminal para laboratorio y pruebas: fondo verde oscuro, mismo criterio de contraste.
+    id: "laboratorio",
+    name: "Laboratorio",
+    dark: true,
+    theme: t("#0e2a1d", "#e5f4ea", "#b8f5cf", "#25583d", [
+      "#1d4a33", "#ff9b9b", "#8ae89d", "#efd47e", "#8fbaff", "#dfa6f0", "#7fe0d4", "#dcefe2",
+      "#6fa085", "#ffb7b7", "#aef5bd", "#ffe7a3", "#b2d0ff", "#ecc4f7", "#a5f0e6", "#ffffff",
+    ]),
+  },
 ];
 
 /** Valores del contraste mínimo de la terminal (`minimumContrastRatio` de xterm): 1 lo desactiva. */
@@ -208,6 +229,15 @@ export const MIN_CONTRAST_VALUES = [1, 3, 4.5, 7] as const;
 export function resolvePreset(id: string, appDark: boolean): TermPreset {
   if (id === "auto") return presets[appDark ? 0 : 1];
   return presets.find((p) => p.id === id) ?? presets[appDark ? 0 : 1];
+}
+
+/**
+ * Esquema de la terminal de una sesión: el suyo si `termTheme` es el id de un esquema que existe; si no
+ * (sin valor, borrado o desconocido), el global. Devuelve siempre un objeto estable (los de `presets`).
+ */
+export function sessionPreset(termTheme: string | undefined, fallback: TermPreset): TermPreset {
+  if (!termTheme) return fallback;
+  return presets.find((p) => p.id === termTheme) ?? fallback;
 }
 
 /** Sigue el modo claro/oscuro del sistema operativo. */

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { ArrowLeftRight, BellRing, Blocks, Bot, Check, FolderOpen, Highlighter, Info, KeyRound, Palette, ScrollText, Search, SquareTerminal, X } from "lucide-react";
+import { ArrowLeftRight, BellRing, Blocks, Bot, FolderOpen, Highlighter, Info, KeyRound, Palette, ScrollText, Search, SquareTerminal, X } from "lucide-react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import logo from "../assets/logo.svg";
@@ -18,7 +18,8 @@ import { allFolders } from "../lib/folders";
 import { readText } from "@tauri-apps/plugin-clipboard-manager";
 import { Settings, UpdateInfo, defaultSettings } from "../lib/settings";
 import { Session } from "../types";
-import { MIN_CONTRAST_VALUES, TermPreset, fontStack, presets } from "../lib/theme";
+import { MIN_CONTRAST_VALUES, presets } from "../lib/theme";
+import { ThemeCard } from "./SchemeGallery";
 import { zoomLabel } from "../lib/platform";
 import { GHOST_COLORS, GHOST_STYLES, type GhostColor, type GhostStyle, LIST_KEYS, type ListKey, TIP_TIMES, clearUsage } from "../lib/suggest";
 
@@ -874,52 +875,6 @@ function ClearSuggestHistory() {
         {done ? "Historial borrado" : "Borrar historial de sugerencias"}
       </button>
     </Item>
-  );
-}
-
-function ThemeCard({
-  preset,
-  hint,
-  selected,
-  onClick,
-  font,
-}: {
-  preset: TermPreset;
-  hint?: string;
-  selected: boolean;
-  onClick: () => void;
-  font: string;
-}) {
-  const t = preset.theme;
-  const swatches = [t.red, t.green, t.yellow, t.blue, t.magenta, t.cyan];
-  return (
-    <button
-      onClick={onClick}
-      aria-pressed={selected}
-      className={`text-left rounded-lg border overflow-hidden ${
-        selected ? "border-accent ring-2 ring-[var(--selected)]" : "border-line hover:border-muted"
-      }`}
-    >
-      <div className="px-2.5 py-2 text-[11px] leading-snug" style={{ background: t.background, color: t.foreground, fontFamily: fontStack(font) }}>
-        <div>
-          <span style={{ color: t.green }}>noc@core</span>
-          <span style={{ color: t.blue }}>:~</span>$ show ver
-        </div>
-        <div className="flex gap-1 mt-1.5">
-          {swatches.map((c, i) => (
-            <span key={i} className="w-2.5 h-2.5 rounded-full" style={{ background: c }} />
-          ))}
-        </div>
-      </div>
-      {/* Nombre en una línea y subtítulo debajo: en la misma línea el subtítulo se cortaba ("Sigue la int…"). */}
-      <div className="flex items-center justify-between gap-1 px-2.5 min-h-7 py-1 text-[12px] leading-tight">
-        <span className="min-w-0" title={hint ? `${preset.name} · ${hint}` : preset.name}>
-          <span className="block truncate">{preset.name}</span>
-          {hint && <span className="block truncate text-[11px] text-muted">{hint}</span>}
-        </span>
-        {selected && <Check size={13} className="text-accent shrink-0" />}
-      </div>
-    </button>
   );
 }
 
