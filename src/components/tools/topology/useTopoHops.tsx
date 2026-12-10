@@ -25,8 +25,10 @@ import {
   routeNames,
   routeTitle,
   routeTooltip,
+  markHopTab,
   setRunningHops,
   setTopoTabGuard,
+  syncHopTabs,
   stepHop,
   tabAtDevice,
   tabDevice,
@@ -199,6 +201,8 @@ export function useTopoHops({
     setTopoTabGuard((tabId) => (routesRef.current[tabId]?.steps.length ? HOP_ROUTE_AGENT : tabBlockRef.current(tabId)));
     return () => setTopoTabGuard(null);
   }, []);
+  // El registro de pestañas con salto sobrevive a esta vista (Herramientas cerrada): ver hopRegistry.ts.
+  useEffect(() => syncHopTabs(routes, hopRunning), [routes, hopRunning]);
 
   /** Preguntas de llave de los saltos, de a una: dos saltos que la piden a la vez ya no se pisan. */
   const [keyAsks, setKeyAsks] = useState<KeyAsk[]>([]);
@@ -263,6 +267,7 @@ export function useTopoHops({
     }
     const job = newHopChain({ steps, pivot, now: Date.now() });
     hopRuns.current.set(tabId, { tabId, job, route: full, base, pivotCred: pivotOk, openedAt: Date.now(), inplace: !!tab });
+    markHopTab(tabId);
     syncRuns();
     // Las casillas de credencial valen para este salto: no se recuerdan.
     setUsePivotCred(false);

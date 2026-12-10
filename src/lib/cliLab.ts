@@ -124,28 +124,45 @@ let stopWake: () => void = () => {};
 export const useLabRun = () => useSyncExternalStore(runStore.subscribe, runStore.get);
 
 /**
- * Procedimiento de CLI Lab que ejecuta un agente de IA (herramienta MCP run_procedure) en una pestaña:
- * mientras dura, la app lo trata como una ejecución de CLI Lab en esa pestaña (no inicia CLI Lab,
- * difusión ni envíos de la paleta) para que sus líneas no se mezclen. Lo marca la interfaz al preparar
- * el procedimiento y lo libera el backend al terminar por cualquier camino; vence solo por si acaso
- * (aprobación de 2 min + 600 s de ejecución + margen).
+ * Pestañas tomadas por una acción de un agente de IA que envía varias líneas (procedimiento de CLI Lab o
+ * descubrimiento de Topología, herramientas MCP run_procedure y discover_topology): mientras dura, esa
+ * pestaña cuenta como ocupada por CLI Lab (no recibe CLI Lab, difusión, scripts ni envíos de la paleta)
+ * para que sus líneas no se mezclen. Solo esa pestaña: las demás siguen libres.
+ *
+ * El backend la toma con un token por solicitud recién después de la aprobación (`tab_claim`) y la
+ * libera con el mismo token al terminar por cualquier camino (`tab_release`), también si la toma venció
+ * o se rechazó: un token ya liberado no se puede tomar después. Vence sola por si acaso (2 min de
+ * aprobación + 600 s de ejecución + margen).
  */
-let agentLab: { tabId: string; until: number } | null = null;
-export const AGENT_LAB_MAX_MS = 15 * 60_000;
-export const markAgentLab = (tabId: string, now = Date.now()) => {
-  agentLab = { tabId, until: now + AGENT_LAB_MAX_MS };
-};
-export const clearAgentLab = (tabId?: string) => {
-  if (!tabId || agentLab?.tabId === tabId) agentLab = null;
-};
-/** Pestaña con un procedimiento de agente en curso (o undefined). */
-export const agentLabTab = (now = Date.now()) => (agentLab && agentLab.until > now ? agentLab.tabId : undefined);
+const agentClaims = new Map<string, { tabId: string; until: number }>();
+const releasedTokens: string[] = [];
+export const AGENT_CLAIM_MAX_MS = 15 * 60_000;
+/** Un agente tiene tomada esa pestaña. */
+export const agentOwns = (tabId: string, now = Date.now()) => [...agentClaims.values()].some((c) => c.tabId === tabId && c.until > now);
+/** El CLI Lab propio (no un agente) está ejecutando o tiene en cola esta pestaña. */
+const labRunsOn = (tabId: string) =>
+  !!runStore.get()?.running && !!runStore.get()?.items.some((i) => i.tabId === tabId && (i.status === "running" || i.status === "pending"));
+/** Toma una pestaña para una acción de agente; devuelve el motivo si no se puede. */
+export function claimTab(token: string, tabId: string, now = Date.now()): string | undefined {
+  if (!token || releasedTokens.includes(token)) return "La solicitud del agente ya terminó";
+  for (const [k, c] of agentClaims) if (c.until <= now) agentClaims.delete(k);
+  if (agentOwns(tabId, now)) return "Otra acción de un agente de IA está usando esa pestaña: espera a que termine";
+  if (labRunsOn(tabId)) return "El CLI Lab está ejecutando en esa pestaña: espera a que termine";
+  agentClaims.set(token, { tabId, until: now + AGENT_CLAIM_MAX_MS });
+  return undefined;
+}
+/** Libera la pestaña de ese token (y recuerda el token: una toma que llegue tarde no se acepta). */
+export function releaseClaim(token: string) {
+  agentClaims.delete(token);
+  if (token && !releasedTokens.includes(token)) {
+    releasedTokens.push(token);
+    if (releasedTokens.length > 256) releasedTokens.shift();
+  }
+}
 
-export const isLabRunning = () => !!runStore.get()?.running || !!agentLabTab();
-/** El CLI Lab (o un procedimiento de agente) está ejecutando esta pestaña: otro envío se mezclaría con sus líneas. */
-export const labOwns = (tabId: string) =>
-  agentLabTab() === tabId ||
-  (!!runStore.get()?.running && !!runStore.get()?.items.some((i) => i.tabId === tabId && (i.status === "running" || i.status === "pending")));
+export const isLabRunning = () => !!runStore.get()?.running;
+/** El CLI Lab o una acción de agente está usando esta pestaña: otro envío se mezclaría con sus líneas. */
+export const labOwns = (tabId: string) => agentOwns(tabId) || labRunsOn(tabId);
 export const stopLab = () => {
   stopFlag = true;
   stopWake();
@@ -161,8 +178,8 @@ export const clearLab = () => {
  * backend no la cancela, así que el equipo puede seguir con ella (se avisa en ese paso).
  */
 export async function runLab(targets: LabTarget[], lines: string[], opts: LabOptions): Promise<LabRun> {
-  if (agentLabTab()) throw new Error("Un agente de IA está ejecutando un procedimiento: espera a que termine");
   if (isLabRunning()) throw new Error("Ya hay un script en ejecución");
+  if (targets.some((t) => agentOwns(t.tabId))) throw new Error("Un agente de IA está usando una de esas pestañas: espera a que termine");
   stopFlag = false;
   const stopped = new Promise<"stop">((r) => (stopWake = () => r("stop")));
   const items: LabItem[] = targets.map((t) => ({ ...t, status: "pending", steps: [] }));

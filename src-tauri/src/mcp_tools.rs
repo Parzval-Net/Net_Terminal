@@ -1463,6 +1463,8 @@ fn discover_topology(ctx: &Ctx, host: &dyn Host, a: &Args) -> Result<Out, String
     let detail = commands.join("\n");
     let subject = format!("Descubrir vecinos para Topología (comandos de {vendor})");
     let risk = gate_with(ctx, host, DISCOVER_TOOL, &info, &session, &detail, Some(&subject), true)?;
+    // Recién aprobado se toma la pestaña: un CLI Lab o un salto que empezó mientras el usuario decidía la rechaza.
+    let _claim = claim_tab(ctx, host, DISCOVER_TOOL, &info, "topology")?;
 
     let start = Instant::now();
     let mut results = Vec::with_capacity(commands.len());
@@ -1711,17 +1713,38 @@ fn lab_values(a: &Args) -> Result<Map<String, Value>, String> {
     Ok(out)
 }
 
-/// Mientras corre un procedimiento del agente, la interfaz trata la pestaña como ocupada por CLI Lab
-/// (no inicia CLI Lab, difusión ni envíos de la paleta): sus líneas no se mezclan. Al terminar, por
-/// cualquier camino, se libera.
-struct LabMark<'a> {
+/// Pestaña tomada para una acción ya aprobada (procedimiento o descubrimiento): mientras dura, la
+/// interfaz la trata como ocupada por CLI Lab (no recibe CLI Lab, difusión, scripts ni envíos de la
+/// paleta) y solo a ella. Se toma con un token propio de la solicitud recién después de la aprobación
+/// y se libera con ese token al salir por cualquier camino, también si la toma venció o se rechazó (la
+/// interfaz no acepta después una toma con un token ya liberado).
+struct TabClaim<'a> {
     host: &'a dyn Host,
-    id: &'a str,
+    token: String,
 }
 
-impl Drop for LabMark<'_> {
+impl Drop for TabClaim<'_> {
     fn drop(&mut self) {
-        let _ = self.host.query_ui("lab_done", json!({ "connection_id": self.id }));
+        let _ = self.host.query_ui("tab_release", json!({ "token": self.token }));
+    }
+}
+
+/// Toma la pestaña de `info` para `purpose` ("lab" o "topology"). Si la interfaz la rechaza o no
+/// responde, no se envía nada y queda en la auditoría (la aprobación ya se había registrado).
+fn claim_tab<'a>(ctx: &Ctx, host: &'a dyn Host, tool: &str, info: &ConnInfo, purpose: &str) -> Result<TabClaim<'a>, String> {
+    let token: String = crate::seal::random::<16>().iter().map(|b| format!("{b:02x}")).collect();
+    let claim = TabClaim { host, token };
+    let reply = host.query_ui("tab_claim", json!({ "connection_id": info.id, "token": claim.token, "purpose": purpose }));
+    let err = match reply {
+        None => Some("La interfaz no respondió al tomar la pestaña: no se envió nada".to_string()),
+        Some(v) => ui_error(&v).or_else(|| (v != Value::Bool(true)).then(|| "La interfaz no tomó la pestaña: no se envió nada".to_string())),
+    };
+    match err {
+        None => Ok(claim),
+        Some(e) => {
+            audit(ctx, host, tool, Some(&info.id), Some(&info.name), Some(&format!("no se envió: {e}")), None, "error");
+            Err(e)
+        }
     }
 }
 
@@ -1769,8 +1792,6 @@ fn run_procedure(ctx: &Ctx, host: &dyn Host, a: &Args) -> Result<Out, String> {
     if let Some(e) = ui_error(&prep) {
         return Err(e);
     }
-    // Desde aquí la interfaz marcó la pestaña como ocupada: se libera al salir, por cualquier camino.
-    let _mark = LabMark { host, id };
     let rows = prep.get("lines").and_then(Value::as_array).cloned().unwrap_or_default();
     let texts: Vec<Value> = rows.iter().map(|r| r.get("line").cloned().unwrap_or(Value::Null)).collect();
     let lines = ui_lines(&texts, MAX_LAB_LINES, "El procedimiento")?;
@@ -1778,6 +1799,8 @@ fn run_procedure(ctx: &Ctx, host: &dyn Host, a: &Args) -> Result<Out, String> {
     let detail = lines.join("\n");
     let subject = format!("Procedimiento de CLI Lab «{}»", crate::mcp_audit::clean(name, MAX_NOTE_NAME));
     let risk = gate_with(ctx, host, LAB_TOOL, &info, &session, &detail, Some(&subject), true)?;
+    // Recién aprobado se toma la pestaña (no mientras el diálogo espera); se libera al salir.
+    let _claim = claim_tab(ctx, host, LAB_TOOL, &info, "lab")?;
 
     // Lo que vuelve al agente pasa por el mismo enmascarado que list_procedures: un procedimiento puede
     // traer una comunidad o una clave escrita en una línea.
@@ -2236,6 +2259,8 @@ pub(crate) mod testhost {
         pub topo_off: bool,
         /// La interfaz (comprometida o con un error) devuelve una línea con un salto oculto.
         pub ui_bad_line: bool,
+        /// Respuesta de la interfaz a `tab_claim`: None toma la pestaña; Some("") no responde; otro texto es el error.
+        pub claim: Option<&'static str>,
     }
 
     /// Interfaz simulada de CLI Lab: líneas sin comentarios, plantillas {{x}} y variables secretas
@@ -2349,6 +2374,7 @@ pub(crate) mod testhost {
                 blocked: None,
                 topo_off: false,
                 ui_bad_line: false,
+                claim: None,
             }
         }
     }
@@ -2447,7 +2473,9 @@ pub(crate) mod testhost {
                 ),
                 "lab_prepare" => lab_prepare(&args, self.ui_bad_line),
                 "lab_error" => json!({ "error": if args["output"].as_str().unwrap_or("").contains("% Invalid") { Value::String("% Invalid input detected at '^' marker.".into()) } else { Value::Null } }),
-                "lab_done" | "note_saved" => json!(true),
+                "tab_claim" if self.claim == Some("") => return None,
+                "tab_claim" if self.claim.is_some() => json!({ "error": self.claim }),
+                "tab_claim" | "tab_release" | "note_saved" => json!(true),
                 _ => return None,
             })
         }
@@ -3349,7 +3377,7 @@ mod tests {
         assert_eq!(*h.answers.lock().unwrap(), [false, false, false, false, true], "solo el guardado confirma preguntas");
         let v = o.structured.unwrap();
         assert_eq!((v["completed"].as_bool(), v["results"].as_array().unwrap().len()), (Some(true), 5));
-        assert_eq!(queried(&h, "lab_done"), 1, "la pestaña queda libre al terminar");
+        assert_eq!((queried(&h, "tab_claim"), queried(&h, "tab_release")), (1, 1), "se toma la pestaña y queda libre al terminar");
         assert_eq!(h.audits.lock().unwrap().last().unwrap()["decision"], "aprobado");
         assert_clean(LAB_TOOL, &v.to_string());
         // Sin la política «Aprobar cada comando» igual se pregunta.
@@ -3389,7 +3417,7 @@ mod tests {
         bad.ui_bad_line = true;
         assert!(call_err(&acts(), &bad, LAB_TOOL, vlan_args(json!({}))).contains("no se envió nada"));
         assert!(bad.asked.lock().unwrap().is_empty() && bad.sent.lock().unwrap().is_empty());
-        assert_eq!(queried(&bad, "lab_done"), 1);
+        assert_eq!(queried(&bad, "tab_claim"), 0, "sin aprobación no se toma la pestaña");
     }
 
     #[test]
@@ -3412,7 +3440,7 @@ mod tests {
         *no.verdict.lock().unwrap() = Verdict { kind: VerdictKind::Rejected, risk: Some("change".into()) };
         assert_eq!(call_err(&acts(), &no, LAB_TOOL, vlan_args(json!({}))), "El usuario rechazó la ejecución");
         assert!(no.sent.lock().unwrap().is_empty());
-        assert_eq!(queried(&no, "lab_done"), 1);
+        assert_eq!(queried(&no, "tab_claim"), 0, "rechazado: la pestaña nunca se tomó");
         assert_eq!(no.audits.lock().unwrap().last().unwrap()["decision"], "rechazado");
     }
 
@@ -3678,5 +3706,39 @@ mod tests {
         *no.verdict.lock().unwrap() = Verdict { kind: VerdictKind::Rejected, risk: Some("change".into()) };
         call_err(&acts(), &no, LAB_TOOL, vlan_args(json!({})));
         assert_eq!(no.audits.lock().unwrap().iter().filter(|e| e["tool"] == LAB_TOOL).count(), 1);
+    }
+
+    /// B1: la pestaña se toma con un token propio recién después de aprobar y se libera con ese token
+    /// por cualquier camino (también si la interfaz rechaza la toma o no responde); sin toma no se envía nada.
+    #[test]
+    fn actions_claim_the_tab_after_approval_and_release_it_by_token() {
+        let tokens = |h: &FakeHost, kind: &str| -> Vec<String> {
+            h.queries.lock().unwrap().iter().filter(|(k, _)| k == kind).map(|(_, a)| a["token"].as_str().unwrap().to_string()).collect()
+        };
+        for (tool, args, purpose) in [(LAB_TOOL, vlan_args(json!({})), "lab"), (DISCOVER_TOOL, json!({ "connection_id": "t1#1" }), "topology")] {
+            let h = FakeHost::new();
+            call_ok(&acts(), &h, tool, args.clone());
+            let (c, r) = (tokens(&h, "tab_claim"), tokens(&h, "tab_release"));
+            assert_eq!(c.len(), 1, "{tool}");
+            assert_eq!(c, r, "{tool}: se libera el mismo token");
+            assert_eq!(c[0].len(), 32);
+            let q = h.queries.lock().unwrap();
+            let claim = &q.iter().find(|(k, _)| k == "tab_claim").unwrap().1;
+            assert_eq!((claim["connection_id"].as_str(), claim["purpose"].as_str()), (Some("t1#1"), Some(purpose)));
+            drop(q);
+            // Dos solicitudes, dos tokens distintos.
+            call_ok(&acts(), &h, tool, args.clone());
+            let c2 = tokens(&h, "tab_claim");
+            assert_ne!(c2[0], c2[1], "{tool}");
+            for claim in [Some("El CLI Lab está ejecutando en esa pestaña"), Some("")] {
+                let mut h = FakeHost::new();
+                h.claim = claim;
+                let e = call_err(&acts(), &h, tool, args.clone());
+                assert!(e.contains("no se envió nada") || e.contains("CLI Lab"), "{tool}: {e}");
+                assert!(h.sent.lock().unwrap().is_empty(), "{tool}: sin toma no se envía nada");
+                assert_eq!(tokens(&h, "tab_claim"), tokens(&h, "tab_release"), "{tool}: se libera aunque la toma falle o venza");
+                assert_eq!(h.audits.lock().unwrap().last().unwrap()["decision"], "error");
+            }
+        }
     }
 }

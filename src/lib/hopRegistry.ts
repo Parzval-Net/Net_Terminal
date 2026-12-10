@@ -16,12 +16,35 @@ export const hopCloseNote = (names: string[]): string =>
     : "";
 
 /**
+ * Pestañas que pasaron por un salto de Topología (están o pudieron quedar en otro equipo). Vive en el
+ * módulo, no en la vista: sigue valiendo con Herramientas cerrada, cuando Topología ya no conoce su
+ * ruta. Se marca al iniciar un salto y se desmarca solo cuando Topología, montada, ve la ruta de esa
+ * pestaña de vuelta en su origen. Ante la duda queda marcada (falla cerrado).
+ */
+const hopTabs = new Set<string>();
+export const HOP_TAB_NOTE = "Esa pestaña pasó por un salto de Topología: descubre desde Herramientas › Topología, que conoce su ruta.";
+export const markHopTab = (tabId: string) => {
+  hopTabs.add(tabId);
+};
+/**
+ * Con Topología montada: cada ruta conocida con pasos marca su pestaña; una de vuelta en el origen
+ * (0 pasos) la libera, salvo que tenga un salto en curso (`running`).
+ */
+export const syncHopTabs = (routes: Record<string, { steps: unknown[] }>, running: readonly string[] = []) => {
+  for (const [id, r] of Object.entries(routes)) {
+    if (r.steps.length) hopTabs.add(id);
+    else if (!running.includes(id)) hopTabs.delete(id);
+  }
+};
+export const isHopTab = (tabId: string) => hopTabs.has(tabId);
+
+/**
  * Por qué no se puede descubrir ahora en una pestaña desde fuera de Topología (herramienta MCP
- * discover_topology): Topología publica aquí su chequeo mientras está montada. Una pestaña que está en
- * un equipo alcanzado por un salto se rechaza: solo Topología conoce su ruta y la IP del equipo.
+ * discover_topology): una pestaña que pasó por un salto se rechaza siempre (registro del módulo); con
+ * Topología montada se suma su chequeo (salto o descubrimiento en curso, pestaña sin prompt).
  */
 let tabGuard: ((tabId: string) => string | undefined) | null = null;
 export const setTopoTabGuard = (f: ((tabId: string) => string | undefined) | null) => {
   tabGuard = f;
 };
-export const topoTabGuard = (tabId: string): string | undefined => tabGuard?.(tabId);
+export const topoTabGuard = (tabId: string): string | undefined => (hopTabs.has(tabId) ? HOP_TAB_NOTE : tabGuard?.(tabId));
