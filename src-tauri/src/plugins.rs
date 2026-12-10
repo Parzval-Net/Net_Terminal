@@ -108,7 +108,9 @@ fn load_state(data: &Path) -> State {
 
 fn save_state(data: &Path, st: &State) -> Result<(), String> {
     let p = state_path(data);
-    fs::write(&p, serde_json::to_string_pretty(st).unwrap()).map_err(|e| e.to_string())?;
+    // Atómico: un corte a mitad de escritura dejaba el archivo truncado y, al no poder leerlo, se
+    // perdían las aprobaciones (hash) y los plugins habilitados.
+    crate::seal::write_atomic(&p, serde_json::to_string_pretty(st).unwrap().as_bytes())?;
     crate::session_store::restrict(&p);
     Ok(())
 }
@@ -589,6 +591,27 @@ mod tests {
         )
         .unwrap();
         fs::write(dir.join("main.py"), "print('hola')\n").unwrap();
+    }
+
+    /// `.state.json` se reemplaza con renombre atómico: no se escribe a través de un enlace ni
+    /// queda un temporal suelto.
+    #[cfg(unix)]
+    #[test]
+    fn state_is_saved_atomically() {
+        let data = std::env::temp_dir().join(format!("nt-plug-state-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&data);
+        let outside = data.join("fuera.json");
+        fs::create_dir_all(dir(&data)).unwrap();
+        fs::write(&outside, "intacto").unwrap();
+        std::os::unix::fs::symlink(&outside, state_path(&data)).unwrap();
+        let st = State::default();
+        save_state(&data, &st).unwrap();
+        assert_eq!(fs::read_to_string(&outside).unwrap(), "intacto", "no sigue el enlace");
+        assert!(!fs::symlink_metadata(state_path(&data)).unwrap().file_type().is_symlink());
+        assert!(serde_json::from_str::<State>(&fs::read_to_string(state_path(&data)).unwrap()).is_ok());
+        let leftovers: Vec<_> = fs::read_dir(dir(&data)).unwrap().flatten().map(|e| e.file_name()).collect();
+        assert_eq!(leftovers.len(), 1, "{leftovers:?}");
+        let _ = fs::remove_dir_all(&data);
     }
 
     #[test]
