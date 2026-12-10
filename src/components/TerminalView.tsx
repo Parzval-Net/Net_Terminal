@@ -14,7 +14,7 @@ import { fontStack } from "../lib/theme";
 import { Settings, logOptions } from "../lib/settings";
 import { setLogging } from "../lib/api";
 import { writeConn } from "../lib/connWrite";
-import { ackBatcher } from "../lib/outputAck";
+import { OutputQueue, ackBatcher } from "../lib/outputAck";
 import { type NoRetry, hostKeyMessage, lastExit, noRetryReason } from "../lib/reconnect";
 import { alertHighlights } from "../lib/alerts";
 import { StreamHighlighter, compile, effectiveRules } from "../lib/highlight";
@@ -361,6 +361,9 @@ export const TerminalView = memo(function TerminalView({ id, session, active, vi
       () => compiledRef.current,
       () => term.buffer.active.type === "alternate",
     );
+    // Entre el canal y el resaltado: escribe por tramos y nunca deja que xterm descarte en silencio
+    // (ver lib/outputAck). Una sola cola por pestaña, para que el orden se mantenga entre reconexiones.
+    const out = new OutputQueue((text, done) => hl.push(text, done), () => !!logPathRef.current);
 
     const setStatus = (s: ConnStatus) => {
       statusRef.current = s;
@@ -525,7 +528,8 @@ export const TerminalView = memo(function TerminalView({ id, session, active, vi
       const acks = ackBatcher((bytes) => void invoke("ack_data", { id: connId, bytes }).catch(() => {}));
       onData.onmessage = (buf) => {
         if (connIdRef.current !== connId) return;
-        if (typeof buf === "string") return onExit(buf);
+        // El cierre se muestra detrás de la salida que aún espera en la cola.
+        if (typeof buf === "string") return out.then(() => connIdRef.current === connId && onExit(buf));
         lastDataAt = Date.now();
         const size = buf.byteLength;
         const text = decoder.decode(new Uint8Array(buf), { stream: true });
@@ -535,7 +539,7 @@ export const TerminalView = memo(function TerminalView({ id, session, active, vi
           if (PROMPT.test(t) && !CREDENTIALS.test(t)) established = true;
         }
         if (tracking()) tracker.output(text, cleanTail);
-        hl.push(text, () => acks.add(size));
+        out.push(text, size, acks.add);
         // Solo cuenta como salida nueva el texto visible: keepalives, movimientos de cursor o un prompt
         // que se redibuja no marcan la pestaña.
         if (!activeRef.current && !notifiedRef.current && hasVisibleText(text)) {
@@ -664,9 +668,11 @@ export const TerminalView = memo(function TerminalView({ id, session, active, vi
       cancelRetry();
       if (statusRef.current === "closed") return;
       invoke("disconnect", { id: connIdRef.current }).catch(() => {});
-      hl.flush();
       setStatus("closed");
-      term.write(`\r\n${dim("── Desconectado. Presiona Enter para reconectar ──")}\r\n`);
+      out.then(() => {
+        hl.flush();
+        term.write(`\r\n${dim("── Desconectado. Presiona Enter para reconectar ──")}\r\n`);
+      });
     };
 
     // ---------- Sugerencias de comandos ----------
@@ -1348,6 +1354,7 @@ export const TerminalView = memo(function TerminalView({ id, session, active, vi
       unlockResolve.current?.(false);
       releaseChannels();
       cancelRetry();
+      out.dispose();
       hl.dispose();
       if (lineRun) lineRun.stop = true;
       window.clearTimeout(flashTimer);

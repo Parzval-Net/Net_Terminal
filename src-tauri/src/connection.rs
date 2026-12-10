@@ -356,6 +356,9 @@ struct FlowState {
     /// Bytes enviados a la interfaz por el canal (incluye marcas de omisión) y bytes confirmados.
     sent: u64,
     acked: u64,
+    /// Lo que se dio por confirmado al vencer una pausa sin estarlo. Las confirmaciones tardías lo
+    /// pagan primero: no dan crédito para datos nuevos que la interfaz aún no procesa.
+    debt: u64,
     /// Bytes omitidos para la pantalla y aún no avisados con una marca.
     omitted: u64,
     /// La interfaz no muestra la conexión (pestaña detrás de otra, ventana oculta o minimizada).
@@ -372,9 +375,17 @@ struct FlowState {
 
 impl FlowState {
     fn ack(&mut self, n: u64) {
-        // Nunca pasa de lo enviado (una confirmación tardía tras el plazo no da crédito de más).
-        self.acked = self.acked.saturating_add(n).min(self.sent);
+        // Nunca pasa de lo enviado; lo perdonado se paga primero.
+        let n = n.min(self.sent - self.acked);
+        self.acked += n;
+        self.debt -= n.min(self.debt);
         self.unresponsive = false;
+    }
+
+    /// Sin confirmar a efectos de pausar (descontado lo perdonado). El tope de la interfaz usa el
+    /// atraso real, `sent - acked`.
+    fn unacked(&self) -> u64 {
+        self.sent - self.acked - self.debt
     }
 }
 
@@ -442,17 +453,19 @@ impl Flow {
     /// corresponder o, a lo más, `stall` desde que empezó la pausa.
     fn pace(&self) {
         let mut st = lock(&self.state);
-        if !self.may_pause(&st) || st.sent - st.acked <= self.high {
+        if !self.may_pause(&st) || st.unacked() <= self.high {
             return;
         }
         st.pauses += 1;
         let (start, acked_at_start) = (Instant::now(), st.acked);
-        while self.may_pause(&st) && st.sent - st.acked > self.low {
+        while self.may_pause(&st) && st.unacked() > self.low {
             let Some(left) = self.stall.checked_sub(start.elapsed()).filter(|d| !d.is_zero()) else {
                 if st.acked == acked_at_start {
                     st.unresponsive = true;
                 }
-                st.acked = st.sent;
+                // Se sigue leyendo sin olvidar el atraso: queda como deuda y el tope de la interfaz
+                // sigue viendo lo que realmente espera en el webview.
+                st.debt = st.sent - st.acked;
                 st.stalls += 1;
                 break;
             };
@@ -2735,8 +2748,7 @@ mod tests {
     }
 
     fn unacked(sink: &super::Sink) -> u64 {
-        let st = super::lock(&sink.flow.state);
-        st.sent - st.acked
+        super::lock(&sink.flow.state).unacked()
     }
 
     /// Fuente simulada más rápida que la interfaz: se pausa al pasar la marca alta, se reanuda bajo la
@@ -2906,6 +2918,73 @@ mod tests {
         assert!(data.contains("salida omitida en pantalla"), "sin marca: {data:?}");
         assert!(data.ends_with("linea 0400000\r\n"), "lo nuevo no llegó después de la marca: {data:?}");
         assert_eq!(super::lock(&sink.flow.state).notes, 1);
+    }
+
+    /// Las confirmaciones tardías pagan primero lo perdonado al vencer una pausa: no dan crédito para
+    /// datos nuevos. Antes `acked = sent` olvidaba el atraso y cada vencimiento sumaba otra marca alta.
+    #[test]
+    fn flow_late_acks_pay_the_forgiven_debt_first() {
+        let (sink, _probe) = flow_sink(64 * 1024, 16 * 1024, std::time::Duration::from_millis(300));
+        sink.push(&vec![b'x'; 100 * 1024]);
+        sink.pace(); // vence sin confirmaciones
+        sink.push(&vec![b'y'; 100 * 1024]);
+        // Llega la confirmación de lo primero: lo nuevo (100 KB) sigue sin procesar.
+        sink.ack(100 * 1024);
+        {
+            let st = super::lock(&sink.flow.state);
+            assert_eq!(st.sent - st.acked, 100 * 1024, "atraso real");
+        }
+        assert_eq!(unacked(&sink), 100 * 1024, "la confirmación tardía no da crédito para lo nuevo");
+        let s = sink.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            s.pace();
+            tx.send(()).unwrap();
+        });
+        assert!(rx.recv_timeout(std::time::Duration::from_millis(150)).is_err(), "con 100 KB sin procesar debía pausar");
+        sink.ack(100 * 1024);
+        rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+    }
+
+    /// Interfaz lenta pero viva (confirma de a poco y cada pausa vence): el atraso real en el webview
+    /// nunca pasa el tope. Antes cada vencimiento daba todo por confirmado y el atraso crecía sin límite.
+    #[test]
+    fn flow_slow_ui_backlog_never_passes_the_cap() {
+        use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+        use std::sync::Arc;
+        let ui_max = 1024 * 1024u64;
+        let (sink, probe) = flow_sink(64 * 1024, 16 * 1024, std::time::Duration::from_millis(100));
+        let sink = super::Sink { flow: Arc::new(super::Flow::new(64 * 1024, 16 * 1024, std::time::Duration::from_millis(100)).with_ui_max(ui_max)), ..sink };
+        let (stop, done) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicU64::new(0)));
+        let (flow, data, st, d) = (sink.flow.clone(), probe.data.clone(), stop.clone(), done.clone());
+        // 4 KB cada 20 ms (200 KB/s), como un webview oculto con temporizadores limitados.
+        let acker = std::thread::spawn(move || {
+            while !st.load(Ordering::SeqCst) {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+                let got = data.lock().unwrap().len() as u64;
+                let n = (got - d.load(Ordering::SeqCst)).min(4096);
+                if n > 0 {
+                    flow.ack(n);
+                    d.fetch_add(n, Ordering::SeqCst);
+                }
+            }
+        });
+        let mut worst = 0u64;
+        let t = std::time::Instant::now();
+        for _ in 0..512 {
+            sink.push(&[b'q'; 16 * 1024]);
+            sink.pace();
+            std::thread::sleep(std::time::Duration::from_millis(1));
+            let backlog = probe.data.lock().unwrap().len() as u64 - done.load(Ordering::SeqCst);
+            worst = worst.max(backlog);
+            if t.elapsed() > std::time::Duration::from_secs(20) {
+                break;
+            }
+        }
+        stop.store(true, Ordering::SeqCst);
+        acker.join().unwrap();
+        assert!(worst <= ui_max + 16 * 1024, "atraso real en la interfaz sobre el tope: {worst}");
+        assert!(super::lock(&sink.flow.state).stalls > 0, "la prueba debía vencer pausas");
     }
 
     /// Al cerrar con algo omitido, la marca sale antes del aviso de cierre.
