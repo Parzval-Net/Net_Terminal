@@ -2629,12 +2629,13 @@ mod tests {
     /// confirmaciones avanzan el plazo no vence.
     #[test]
     fn flow_stall_timeout_resumes_reading() {
-        let (sink, _probe) = flow_sink(64 * 1024, 16 * 1024, std::time::Duration::from_millis(150));
+        // Plazo de 400 ms contra confirmaciones cada 100 ms: holgura de 4x para un equipo cargado.
+        let (sink, _probe) = flow_sink(64 * 1024, 16 * 1024, std::time::Duration::from_millis(400));
         sink.push(&vec![b'x'; 100 * 1024]);
         let t = std::time::Instant::now();
         sink.pace();
         let waited = t.elapsed();
-        assert!(waited >= std::time::Duration::from_millis(140), "volvió antes del plazo ({waited:?})");
+        assert!(waited >= std::time::Duration::from_millis(390), "volvió antes del plazo ({waited:?})");
         assert!(waited < std::time::Duration::from_secs(3), "no se reanudó ({waited:?})");
         assert_eq!(unacked(&sink), 0);
         assert_eq!(super::lock(&sink.flow.state).stalls, 1);
@@ -2644,13 +2645,13 @@ mod tests {
         let flow = sink.flow.clone();
         let feeder = std::thread::spawn(move || {
             for _ in 0..9 {
-                std::thread::sleep(std::time::Duration::from_millis(60));
+                std::thread::sleep(std::time::Duration::from_millis(100));
                 flow.ack(10 * 1024);
             }
         });
         let t = std::time::Instant::now();
         sink.pace();
-        assert!(t.elapsed() >= std::time::Duration::from_millis(500), "el plazo no se renovó con cada confirmación");
+        assert!(t.elapsed() >= std::time::Duration::from_millis(800), "el plazo no se renovó con cada confirmación");
         assert_eq!(super::lock(&sink.flow.state).stalls, 1, "con confirmaciones no vence el plazo");
         feeder.join().unwrap();
     }
@@ -2666,14 +2667,15 @@ mod tests {
             s.pace();
             tx.send(()).unwrap();
         });
-        assert!(rx.recv_timeout(std::time::Duration::from_millis(100)).is_err(), "debía estar en pausa");
+        assert!(rx.recv_timeout(std::time::Duration::from_millis(200)).is_err(), "debía estar en pausa");
         sink.close("Sesión finalizada");
         rx.recv_timeout(std::time::Duration::from_secs(2)).expect("el lector siguió en pausa tras el cierre");
         // Ya cerrada, no vuelve a pausar.
         sink.push(&vec![b'x'; 200 * 1024]);
         let t = std::time::Instant::now();
         sink.pace();
-        assert!(t.elapsed() < std::time::Duration::from_millis(50));
+        // El plazo es de 60 s: cualquier valor muy por debajo prueba que no pausó.
+        assert!(t.elapsed() < std::time::Duration::from_secs(5));
     }
 
     /// Cierre desde la interfaz (`disconnect`) con el lector de una PTY real en pausa: no queda colgado.
