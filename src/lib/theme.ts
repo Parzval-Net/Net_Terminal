@@ -188,6 +188,27 @@ export const presets: TermPreset[] = [
     ]),
   },
   {
+    // Colores oficiales de https://github.com/sainnhe/everforest (palette.md, contraste medio), MIT. Everforest no
+    // define los 16 ANSI: la asignación (rojo, verde, amarillo, azul, púrpura y aqua a sus ANSI) es de NetTerminal.
+    id: "everforest-dark",
+    name: "Everforest oscuro",
+    dark: true,
+    theme: t("#2d353b", "#d3c6aa", "#d3c6aa", "#543a48", [
+      "#475258", "#e67e80", "#a7c080", "#dbbc7f", "#7fbbb3", "#d699b6", "#83c092", "#d3c6aa",
+      "#859289", "#e67e80", "#a7c080", "#dbbc7f", "#7fbbb3", "#d699b6", "#83c092", "#d3c6aa",
+    ]),
+  },
+  {
+    // Igual que el anterior, variante clara (contraste medio).
+    id: "everforest-light",
+    name: "Everforest claro",
+    dark: false,
+    theme: t("#fdf6e3", "#5c6a72", "#5c6a72", "#eaedc8", [
+      "#5c6a72", "#f85552", "#8da101", "#dfa000", "#3a94c5", "#df69ba", "#35a77c", "#e6e2cc",
+      "#939f91", "#f85552", "#8da101", "#dfa000", "#3a94c5", "#df69ba", "#35a77c", "#f4f0d9",
+    ]),
+  },
+  {
     id: "solarized-dark",
     name: "Solarized oscuro",
     dark: true,

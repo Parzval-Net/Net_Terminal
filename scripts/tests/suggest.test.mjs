@@ -1010,7 +1010,7 @@ const EXEC_PROMPTS = {
 
 {
   const { presets } = await import("../../src/lib/theme.ts");
-  assert.ok(presets.length >= 19, "17 originales y los de Producción y Laboratorio");
+  assert.ok(presets.length >= 21, "17 originales, Producción y Laboratorio, y Everforest (2)");
   const rows = [];
   for (const p of presets) {
     const t = p.theme;
