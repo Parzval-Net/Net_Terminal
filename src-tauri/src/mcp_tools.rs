@@ -1900,7 +1900,8 @@ fn agent_note_name(name: &str) -> Result<(), String> {
 /// ni invisibles (lo que se aprueba es lo que se guarda).
 fn note_text(a: &Args, k: &str) -> Result<String, String> {
     let raw = a.str_req(k, MAX_NOTE_TEXT)?;
-    crate::mcp::visible_command(raw).map_err(|e| if e.starts_with("Comando vacío") { format!("Falta `{k}`") } else { e.replacen("El comando", "El texto", 1) })
+    // Texto libre que el usuario ve completo: admite emoji (selectores de variante y ZWJ en secuencias).
+    crate::mcp::visible_text(raw).map_err(|e| if e.starts_with("Texto vacío") { format!("Falta `{k}`") } else { e })
 }
 
 

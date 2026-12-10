@@ -29,4 +29,23 @@ for (const c of ["\u061C", "\u2060", "\u2061", "\u2064", "\u00AD", "\u180E", "\u
 for (const c of ["\n", "\r", "\t", "\u001b", "\u007f", "\u0085"]) assert.ok(H.hasHidden(c) && !H.INVISIBLE.test(c), JSON.stringify(c));
 for (const s of ["Configuración", "vlan-20_voz", "año 2026", "ſ", "ÿ"]) assert.ok(!H.hasHidden(s), s);
 
+// N4: emoji en el texto de una nota. Tabla PICTOGRAPHIC de Rust = \p{Extended_Pictographic} de Node.
+const pblock = rs.match(/\/\/ PICTOGRAPHIC:inicio([\s\S]*?)\/\/ PICTOGRAPHIC:fin/);
+assert.ok(pblock, "PICTOGRAPHIC en mcp.rs");
+const pranges = [...pblock[1].matchAll(/\((0x[0-9A-Fa-f]+), (0x[0-9A-Fa-f]+)\)/g)].map((m) => [Number(m[1]), Number(m[2])]);
+const pdiff = [];
+for (let c = 0; c <= 0x10ffff; c++) {
+  if (c >= 0xd800 && c <= 0xdfff) continue;
+  if (H.PICTOGRAPHIC.test(String.fromCodePoint(c)) !== pranges.some(([a, b]) => c >= a && c <= b)) pdiff.push(c.toString(16));
+  if (pdiff.length > 20) break;
+}
+assert.deepEqual(pdiff, [], `pictogramas distintos entre Rust y la interfaz (Unicode ${process.versions.unicode})`);
+// Mismos casos que note_text_allows_emoji_but_not_hidden_tricks en mcp.rs.
+for (const ok of ["⚠️ revisar", "❤️", "👩\u200D💻 turno", "👩\u200D❤\uFE0F\u200D👨", "1\uFE0F\u20E3", "texto ✔︎ listo", "a\tb\nc"]) assert.equal(H.hiddenInText(ok), undefined, ok);
+for (const bad of ["👋🏽\u200D", "\uFE0Fal inicio", "a\uFE0F\uFE0F", "a\u200Db", "\u200D👨", "⚠\u202E", "x\u{E0041}", "x\u200By", "x\u2066y", "a\nb\uFE0F\u200Dc", "\u001b[2K"]) {
+  assert.ok(H.hiddenInText(bad) !== undefined, JSON.stringify(bad));
+}
+// La regla estricta (nombres, valores, comandos) sigue rechazando el selector de variante.
+assert.ok(H.hasHidden("⚠️"));
+
 console.log("hiddenChars OK");
