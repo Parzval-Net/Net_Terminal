@@ -1,5 +1,5 @@
 import { Check } from "lucide-react";
-import { type TermPreset, fontStack } from "../lib/theme";
+import { type TermPreset, canonicalThemeId, fontStack } from "../lib/theme";
 
 /** Tarjeta de un esquema de color: muestra de prompt con sus colores y el nombre debajo. */
 export function ThemeCard({
@@ -78,7 +78,7 @@ export function SchemePicker({
   font: string;
   onChange: (id: string | undefined) => void;
 }) {
-  const chosen = value ? presets.find((p) => p.id === value) : undefined;
+  const chosen = value ? presets.find((p) => p.id === canonicalThemeId(value)) : undefined;
   return (
     <details className="rounded-lg border border-line" open={!!chosen}>
       <summary className="px-3 h-9 flex items-center justify-between gap-3 text-[12.5px] cursor-default">

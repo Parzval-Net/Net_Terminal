@@ -21,12 +21,12 @@ export const PALETAS = [
     copyright: "sin titular en el texto de la licencia del repositorio",
     nota: "No es MIT: Apache-2.0 (texto en la sección «Textos de licencia»).",
   },
-  { presets: "Catppuccin Mocha y Latte", repo: "https://github.com/catppuccin/catppuccin", license: "MIT", copyright: "Copyright (c) 2021 Catppuccin" },
+  { presets: "Catppuccin Mocha", repo: "https://github.com/catppuccin/catppuccin", license: "MIT", copyright: "Copyright (c) 2021 Catppuccin" },
   { presets: "GitHub Dark", repo: "https://github.com/primer/github-vscode-theme", license: "MIT", copyright: "Copyright (c) 2020 Primer" },
   { presets: "Rosé Pine", repo: "https://github.com/rose-pine/alacritty", license: "MIT", copyright: "Copyright (c) Rosé Pine" },
-  { presets: "Solarized oscuro y claro", repo: "https://github.com/altercation/solarized", license: "MIT", copyright: "Copyright (c) 2011 Ethan Schoonover" },
+  { presets: "Solarized oscuro", repo: "https://github.com/altercation/solarized", license: "MIT", copyright: "Copyright (c) 2011 Ethan Schoonover" },
   {
-    presets: "Everforest oscuro y claro",
+    presets: "Everforest oscuro",
     repo: "https://github.com/sainnhe/everforest",
     license: "MIT",
     copyright: "Copyright (c) 2019 sainnhe",
@@ -35,7 +35,7 @@ export const PALETAS = [
 ];
 
 /** Sin tercero: paletas de NetTerminal. */
-export const PROPIAS = "NetTerminal oscuro y claro, Clásico, Fósforo verde, Ámbar, Cálido oscuro, Producción y Laboratorio";
+export const PROPIAS = "NetTerminal oscuro y claro, Papel, Crema, Niebla, Menta, Clásico, Fósforo verde, Ámbar, Cálido oscuro, Producción y Laboratorio";
 
 export const TITULO = "## Paletas de color";
 

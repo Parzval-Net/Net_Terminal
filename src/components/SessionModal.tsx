@@ -13,7 +13,7 @@ import { useDragResize } from "../lib/useDragResize";
 import { CredStatus, MASK, credStatus, needsUnlock, storageLabel } from "../lib/credentials";
 import { VaultUnlock } from "./VaultUnlock";
 import { SchemePicker } from "./SchemeGallery";
-import type { TermPreset } from "../lib/theme";
+import { type TermPreset, canonicalThemeId } from "../lib/theme";
 import {
   BAUDS,
   DATA_BITS,
@@ -134,7 +134,7 @@ export function SessionModal({ initial, title, defaultFolder, folders, termPrese
     if (pw.action === "set" && new TextEncoder().encode(pw.password).length > 1024) return setError("La contraseña es demasiado larga");
     const save_password = s.type !== "local" && s.save_password ? true : undefined;
     // Un esquema que ya no existe se quita (la sesión vuelve al de Ajustes).
-    const term_theme = termPresets.some((p) => p.id === s.term_theme) ? s.term_theme : undefined;
+    const term_theme = termPresets.some((p) => p.id === canonicalThemeId(s.term_theme)) ? canonicalThemeId(s.term_theme) : undefined;
     onSave({ ...s, name, folder: normPath(s.folder) || undefined, tunnels, save_password, term_theme }, connect, pw);
   };
 
@@ -464,7 +464,7 @@ export function SessionModal({ initial, title, defaultFolder, folders, termPrese
           )}
 
           <SchemePicker
-            value={s.term_theme}
+            value={canonicalThemeId(s.term_theme)}
             presets={termPresets}
             fallback={termFallback}
             font={font}
