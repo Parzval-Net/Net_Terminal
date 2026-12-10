@@ -368,11 +368,10 @@ fn auto_allowed(detail: &str, risk: Option<&str>) -> bool {
     risk == Some("read") && !detail.contains(['\n', '\t']) && detail.chars().count() <= AUTO_MAX_CHARS && visible_command(detail).is_ok_and(|v| v == detail)
 }
 
-/// `auto_allowed` según la herramienta. Solo las herramientas que envían comandos de consulta admiten
-/// la ventana (`mcp_tools::window_lines`): las de una línea pasan con `auto_allowed`; las de varias
-/// (lote de `run_commands`, procedimiento de CLI Lab, descubrimiento de topología, una línea por
-/// comando como lo muestra el diálogo) pasan solo si cada línea lo cumple por separado y no superan
-/// su tope. Abrir sesiones y escribir notas nunca se aprueban por ventana.
+/// `auto_allowed` según la herramienta. Solo `run_command`, `send_command` y `run_commands` admiten la
+/// ventana (`mcp_tools::window_lines`): las de una línea pasan con `auto_allowed`; un lote, solo si cada
+/// línea lo cumple por separado y no supera su tope. Abrir sesiones y las acciones de agentes
+/// (procedimientos, descubrimiento y notas) nunca se aprueban por ventana.
 fn auto_allowed_for(tool: &str, detail: &str, risk: Option<&str>) -> bool {
     match mcp_tools::window_lines(tool) {
         None => false,
@@ -1467,20 +1466,20 @@ mod tests {
         assert!(srv.approvals.lock().unwrap().is_empty());
     }
 
-    /// Acciones de agentes: la ventana solo vale para un procedimiento o un descubrimiento cuyas líneas
-    /// califican todas (y dentro de su tope); nunca para notas ni para herramientas desconocidas.
+    /// Acciones de agentes: la ventana nunca las aprueba (ni un procedimiento o un descubrimiento con todas
+    /// sus líneas de consulta, ni notas, ni herramientas desconocidas); el usuario sí.
     #[test]
-    fn window_never_writes_notes_and_needs_every_action_line_to_qualify() {
+    fn window_never_approves_agent_actions() {
         let srv = Arc::new(McpServer::default());
         let known = Client { key: "k".into(), name: "A".into(), version: String::new() };
         let ok = "show cdp neighbors detail\nshow lldp neighbors detail";
         for tool in [mcp_tools::LAB_TOOL, mcp_tools::DISCOVER_TOOL] {
-            assert_eq!(decide_round(&srv, &known, tool, ok, true, true, Some("read")).kind, VerdictKind::AutoWindow, "{tool}");
-            assert_eq!(decide_round(&srv, &known, tool, ok, true, true, Some("change")).kind, VerdictKind::Rejected, "{tool}");
-            assert_eq!(decide_round(&srv, &known, tool, "show clock\n\tshow version", true, true, Some("read")).kind, VerdictKind::Rejected, "{tool}");
+            assert_eq!(decide_round(&srv, &known, tool, ok, true, true, Some("read")).kind, VerdictKind::Rejected, "{tool}");
+            assert_eq!(decide_round(&srv, &known, tool, "show clock", true, true, Some("read")).kind, VerdictKind::Rejected, "{tool}");
+            assert_eq!(decide_round(&srv, &known, tool, ok, true, false, Some("read")).kind, VerdictKind::Approved, "{tool}: el usuario sí puede aprobar");
         }
-        let many = ["show clock"; mcp_tools::MAX_LAB_LINES + 1].join("\n");
-        assert_eq!(decide_round(&srv, &known, mcp_tools::LAB_TOOL, &many, true, true, Some("read")).kind, VerdictKind::Rejected);
+        // run_commands conserva la ventana.
+        assert_eq!(decide_round(&srv, &known, mcp_tools::BATCH_TOOL, ok, true, true, Some("read")).kind, VerdictKind::AutoWindow);
         for tool in [mcp_tools::NOTE_CREATE_TOOL, mcp_tools::NOTE_APPEND_TOOL, "open_session", "otra"] {
             assert_eq!(decide_round(&srv, &known, tool, "show clock", true, true, Some("read")).kind, VerdictKind::Rejected, "{tool}");
             assert_eq!(decide_round(&srv, &known, tool, "show clock", true, false, None).kind, VerdictKind::Approved, "{tool}: el usuario sí puede aprobar");

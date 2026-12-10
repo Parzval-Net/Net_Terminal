@@ -92,13 +92,12 @@ const MAX_NOTE_TEXT: usize = 64 * 1024;
 const MAX_NOTE_TOTAL: usize = 512 * 1024;
 
 /// Líneas que la ventana de consultas puede aprobar por herramienta: 1 en las de un comando, el tope
-/// del lote en las de varias y None en las que nunca (abrir sesiones, notas).
+/// del lote en `run_commands` y None en las que nunca: abrir sesiones y todas las acciones de agentes
+/// (un procedimiento y un descubrimiento, que escribe en la topología, siempre se aprueban a mano).
 pub fn window_lines(tool: &str) -> Option<usize> {
     match tool {
         "run_command" | "send_command" => Some(1),
         BATCH_TOOL => Some(MAX_BATCH),
-        LAB_TOOL => Some(MAX_LAB_LINES),
-        DISCOVER_TOOL => Some(MAX_DISCOVERY),
         _ => None,
     }
 }

@@ -143,13 +143,15 @@ export const DISCOVER_TOOL = "discover_topology";
 export const NOTE_TOOLS: readonly string[] = ["create_note", "append_note"];
 
 /**
- * Herramientas de varias líneas (una por comando en `detail`) y su tope: los mismos `window_lines` de
- * mcp_tools.rs. La ventana solo las aprueba si cada línea califica por separado.
+ * Herramientas de varias líneas (una por comando en `detail`) que la ventana puede aprobar, con su tope:
+ * los mismos `window_lines` de mcp_tools.rs. Solo si cada línea califica por separado.
  */
-export const MULTI_LINE_TOOLS: Readonly<Record<string, number>> = { [BATCH_TOOL]: BATCH_MAX, [LAB_TOOL]: 50, [DISCOVER_TOOL]: 20 };
+export const MULTI_LINE_TOOLS: Readonly<Record<string, number>> = { [BATCH_TOOL]: BATCH_MAX };
+/** Acciones de agentes que envían comandos: siempre con el diálogo (la ventana nunca las aprueba). */
+export const ACTION_COMMAND_TOOLS: readonly string[] = [LAB_TOOL, DISCOVER_TOOL];
 
 /** La solicitud envía comandos a un equipo (su `detail` son comandos con riesgo), no texto de una nota ni abrir una sesión. */
-export const sendsCommands = (tool: string) => AUTO_TOOLS.has(tool) || tool in MULTI_LINE_TOOLS;
+export const sendsCommands = (tool: string) => AUTO_TOOLS.has(tool) || Object.hasOwn(MULTI_LINE_TOOLS, tool) || ACTION_COMMAND_TOOLS.includes(tool);
 
 /** Decisión de la ventana (la misma forma que devuelve `autoApprove`). */
 export type WindowDecision = ReturnType<typeof autoApprove>;
@@ -159,10 +161,10 @@ export type WindowDecision = ReturnType<typeof autoApprove>;
  * (en la app, `autoApprove` con las ventanas vigentes). Además:
  * - Sin clave de agente (cliente sin `Mcp-Session-Id`) nunca se aprueba sin diálogo: todos los
  *   anónimos compartirían la misma ventana.
- * - Un lote de `run_commands`, un procedimiento de CLI Lab (`run_procedure`) o un descubrimiento de
- *   topología (`discover_topology`) se aprueba solo si cada línea, por separado, pasa `one` como si fuera
- *   un `run_command` de esa línea y no supera su tope; basta una que no para mostrar el diálogo completo.
- *   Las notas y abrir sesiones nunca (`one` las rechaza por herramienta).
+ * - Un lote de `run_commands` se aprueba solo si cada línea, por separado, pasa `one` como si fuera un
+ *   `run_command` de esa línea y no supera su tope; basta una que no para mostrar el diálogo completo.
+ *   Las acciones de agentes (procedimientos, descubrimiento, notas) y abrir sesiones nunca (`one` las
+ *   rechaza por herramienta).
  * Rust vuelve a exigir lo mismo (cliente identificado, cada línea dentro del tope y sin control).
  */
 export function autoApproveBatch(req: WindowRequest, one: (r: WindowRequest) => WindowDecision): WindowDecision {
