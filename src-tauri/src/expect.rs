@@ -160,9 +160,10 @@ mod tests {
         tx.send("show clock\r\n10:00\r\n".into()).unwrap();
         tx.send("R1#".into()).unwrap();
         let start = Instant::now();
-        let out = collect_until(&rx, Duration::from_secs(3), Duration::from_secs(5), Duration::ZERO, &|o| o.ends_with('#'));
+        // Silencio de 30 s: si terminara por silencio y no por `done`, la diferencia no depende de la carga.
+        let out = collect_until(&rx, Duration::from_secs(30), Duration::from_secs(60), Duration::ZERO, &|o| o.ends_with('#'));
         assert!(out.ends_with("R1#"));
-        assert!(start.elapsed() < Duration::from_millis(500), "terminó por done, no por silencio");
+        assert!(start.elapsed() < Duration::from_secs(10), "terminó por done, no por silencio");
         // Sin `done`: el silencio es el respaldo.
         tx.send("parcial".into()).unwrap();
         let start = Instant::now();
@@ -175,7 +176,8 @@ mod tests {
             thread::sleep(Duration::from_millis(20));
             t2.send("show b\nb\nR1#".into()).unwrap();
         });
-        let out = collect_until(&rx, Duration::from_secs(3), Duration::from_secs(5), Duration::from_millis(150), &|o| o.ends_with('#'));
+        // Pausa de 1 s: holgura amplia frente a los 20 ms del envío, aunque el hilo tarde en correr.
+        let out = collect_until(&rx, Duration::from_secs(30), Duration::from_secs(60), Duration::from_secs(1), &|o| o.ends_with('#'));
         assert_eq!(out, "a\nR1#show b\nb\nR1#");
         drop(tx);
     }
@@ -186,8 +188,8 @@ mod tests {
         tx.send("a".into()).unwrap();
         tx.send("b".into()).unwrap();
         let start = Instant::now();
-        assert_eq!(collect(&rx, Duration::from_millis(50), Duration::from_secs(5)), "ab");
-        assert!(start.elapsed() < Duration::from_secs(1));
+        assert_eq!(collect(&rx, Duration::from_millis(50), Duration::from_secs(60)), "ab");
+        assert!(start.elapsed() < Duration::from_secs(10), "terminó por silencio, no por el tope");
         drop(tx);
     }
 }

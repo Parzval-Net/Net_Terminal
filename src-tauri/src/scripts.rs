@@ -1161,6 +1161,11 @@ impl ScriptRunner {
         )
     }
 
+    /// Scripts en ejecución.
+    pub fn active(&self) -> usize {
+        lock(&self.running).len()
+    }
+
     /// Ejecución que tiene tomada la sesión, si hay una.
     pub fn owner(&self, conn: &str) -> Option<String> {
         lock(&self.owners).get(conn).cloned()
@@ -1714,7 +1719,7 @@ mod tests {
         std::thread::sleep(Duration::from_millis(100));
         b.stop.store(true, Ordering::SeqCst);
         assert_eq!(h.join().unwrap()["code"], "cancelled");
-        assert!(start.elapsed() < Duration::from_secs(2));
+        assert!(start.elapsed() < Duration::from_secs(20), "no esperó los 60 s del plazo");
     }
 
     #[test]

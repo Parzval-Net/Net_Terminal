@@ -1296,19 +1296,24 @@ mod tests {
         let scope = Scope { root: &root, excluded: &[] };
         let mut budget = 10;
         assert_eq!(search_file(&cand, &scope, &q, &mut budget, &AtomicBool::new(false)).ok().unwrap().hits.len(), 1, "sin cancelar se llega al final");
-        // Cancelada desde otro hilo a los pocos milisegundos: se detiene antes del final.
+        // Cancelada desde otro hilo apenas empieza la búsqueda (sin un sleep que dependa de la carga
+        // de la máquina): se detiene antes del final, en una de las revisiones por bytes.
         let cancel = std::sync::Arc::new(AtomicBool::new(false));
         let c2 = cancel.clone();
+        let go = std::sync::Arc::new(std::sync::Barrier::new(2));
+        let g2 = go.clone();
         let stopper = std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(1));
+            g2.wait();
             c2.store(true, Ordering::SeqCst);
         });
         let mut budget = 10;
         let t = Instant::now();
+        go.wait();
         let r = search_file(&cand, &scope, &q, &mut budget, &cancel).ok().unwrap();
         stopper.join().unwrap();
         assert!(r.hits.is_empty(), "se canceló a mitad del archivo");
-        assert!(t.elapsed() < Duration::from_millis(500), "tardó {:?}", t.elapsed());
+        // Holgura amplia: lo que se verifica es que corta, no la velocidad de la máquina.
+        assert!(t.elapsed() < Duration::from_secs(10), "tardó {:?}", t.elapsed());
         // Con la marca ya puesta, la primera revisión (a los 256 KB) corta la lectura.
         let mut budget = 10;
         let r = search_file(&cand, &scope, &q, &mut budget, &AtomicBool::new(true)).ok().unwrap();
@@ -1327,7 +1332,9 @@ mod tests {
         let (files, sum) = run(&fx, &p);
         let el = t.elapsed();
         println!("línea adversa de 64 KB (2 archivos): {el:?}");
-        assert!(el < Duration::from_millis(200), "tardó {el:?}");
+        // Lineal toma milisegundos; cuadrático (65.536² comparaciones) tomaría decenas de segundos en
+        // debug. La holgura amplia evita fallos por carga de la máquina sin dejar pasar lo cuadrático.
+        assert!(el < Duration::from_secs(5), "tardó {el:?}");
         assert_eq!(sum.matches, 2);
         for f in &files {
             let h = &f.hits[0];

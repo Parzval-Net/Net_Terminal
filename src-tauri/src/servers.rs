@@ -1330,7 +1330,11 @@ mod tests {
         for _ in 0..3 {
             client.send_to(b"<14>no debe verse", addr).unwrap();
         }
-        std::thread::sleep(Duration::from_millis(500));
+        // Espera a que los tres se procesen (tope amplio) en vez de un sleep fijo.
+        let t0 = std::time::Instant::now();
+        while guard.stats().rejected < 3 && t0.elapsed() < Duration::from_secs(20) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
         flag.store(false, Ordering::SeqCst);
         t.join().unwrap();
         assert!(got.lock().unwrap().is_empty(), "no se procesa nada de orígenes no permitidos");

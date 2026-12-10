@@ -287,13 +287,11 @@ impl Outbox {
                         p = self.ready.wait(p).unwrap_or_else(|e| e.into_inner());
                         continue;
                     }
-                    // En ráfaga (envío reciente): espera al fin de la ventana para agrupar.
-                    let due = last.map(|l| l + FLUSH_WINDOW).filter(|_| !p.closed && p.buf.len() < FLUSH_MAX);
-                    match due.and_then(|d| d.checked_duration_since(Instant::now())) {
-                        Some(left) if !left.is_zero() => {
+                    match flush_wait(last, Instant::now(), p.closed, p.buf.len()) {
+                        Some(left) => {
                             p = self.ready.wait_timeout(p, left).unwrap_or_else(|e| e.into_inner()).0;
                         }
-                        _ => break,
+                        None => break,
                     }
                 }
             }
@@ -301,6 +299,14 @@ impl Outbox {
             last = Some(Instant::now());
         }
     }
+}
+
+/// Cuánto esperar antes de enviar lo pendiente: nada si es un fragmento aislado (sin envío en la
+/// última ventana), si ya hay `FLUSH_MAX` o si se cierra; en ráfaga (envío reciente), hasta el fin
+/// de la ventana para agrupar.
+fn flush_wait(last: Option<Instant>, now: Instant, closed: bool, pending: usize) -> Option<Duration> {
+    let due = last.map(|l| l + FLUSH_WINDOW).filter(|_| !closed && pending < FLUSH_MAX)?;
+    due.checked_duration_since(now).filter(|left| !left.is_zero())
 }
 
 /// Al soltarse el último `Sink`, el hilo envía lo pendiente y termina.
@@ -359,10 +365,39 @@ impl Sink {
 
 /// Quita secuencias ANSI, retornos de carro y caracteres de control sueltos.
 /// Conserva el estado entre llamadas porque una secuencia puede venir partida.
+///
+/// Reconoce (ECMA-48): CSI (`ESC [` … final 0x40-0x7E), OSC (`ESC ]` … BEL o ST), las cadenas DCS,
+/// SOS, PM y APC (`ESC P`/`X`/`^`/`_` … ST) y los escapes con bytes intermedios 0x20-0x2F, como
+/// `ESC ( B` de `sgr0`. CAN y SUB anulan la secuencia en curso. Una secuencia que no termina deja de
+/// consumirse al pasar el tope de largo, para no tragarse el resto de la sesión.
 #[derive(Default)]
 pub(crate) struct AnsiStripper {
-    state: u8, // 0 normal, 1 ESC, 2 CSI, 3 OSC
+    state: Esc,
+    /// Bytes consumidos de la secuencia en curso (para el tope).
+    len: usize,
 }
+
+#[derive(Default, Clone, Copy, PartialEq, Debug)]
+enum Esc {
+    #[default]
+    Normal,
+    /// Recién llegó ESC.
+    Start,
+    /// ESC seguido de bytes intermedios (0x20-0x2F), hasta el byte final.
+    Inter,
+    Csi,
+    Osc,
+    /// DCS, SOS, PM o APC: terminan solo con ST.
+    Str,
+    /// ESC dentro de OSC o de una cadena: si sigue `\` es ST.
+    OscSt,
+    StrSt,
+}
+
+/// Tope de largo de CSI y escapes con intermedios: los reales tienen unos pocos bytes.
+const CSI_MAX: usize = 256;
+/// Tope de OSC y cadenas (títulos, hipervínculos, OSC 52, DCS de terminfo).
+const STR_MAX: usize = 64 * 1024;
 
 impl AnsiStripper {
     /// Agrega a `out` el texto limpio. Un backspace solo borra lo agregado en esta llamada.
@@ -370,9 +405,9 @@ impl AnsiStripper {
         let base = out.len();
         out.reserve(bytes.len());
         for &b in bytes {
-            match self.state {
-                0 => match b {
-                    0x1b => self.state = 1,
+            if self.state == Esc::Normal {
+                match b {
+                    0x1b => self.enter(Esc::Start),
                     b'\r' | 0x07 | 0x00 => {}
                     0x08 => {
                         if out.len() > base {
@@ -380,26 +415,59 @@ impl AnsiStripper {
                         }
                     }
                     _ => out.push(b),
-                },
-                1 => {
-                    self.state = match b {
-                        b'[' => 2,
-                        b']' => 3,
-                        _ => 0,
-                    }
                 }
-                2 => {
-                    if (0x40..=0x7e).contains(&b) {
-                        self.state = 0;
-                    }
-                }
-                _ => {
-                    if b == 0x07 || b == b'\\' {
-                        self.state = 0;
-                    }
-                }
+                continue;
             }
+            // CAN y SUB cancelan cualquier secuencia.
+            if b == 0x18 || b == 0x1a {
+                self.state = Esc::Normal;
+                continue;
+            }
+            self.len += 1;
+            let max = if matches!(self.state, Esc::Osc | Esc::Str | Esc::OscSt | Esc::StrSt) { STR_MAX } else { CSI_MAX };
+            if self.len > max {
+                // Sin terminador a la vista: se deja de consumir y se sigue con texto normal.
+                self.state = Esc::Normal;
+                continue;
+            }
+            self.state = match (self.state, b) {
+                (Esc::Start, b'[') => Esc::Csi,
+                (Esc::Start, b']') => Esc::Osc,
+                (Esc::Start, b'P' | b'X' | b'^' | b'_') => Esc::Str,
+                (Esc::Start, 0x1b) => Esc::Start,
+                (Esc::Start | Esc::Inter, 0x20..=0x2f) => Esc::Inter,
+                // Byte final de un escape (con o sin intermedios), o un byte que no corresponde.
+                (Esc::Start | Esc::Inter, _) => Esc::Normal,
+                (Esc::Csi, 0x40..=0x7e) => Esc::Normal,
+                (Esc::Csi, 0x1b) => Esc::Start,
+                (Esc::Csi, _) => Esc::Csi,
+                (Esc::Osc, 0x07) => Esc::Normal,
+                (Esc::Osc, 0x1b) => Esc::OscSt,
+                (Esc::Osc, _) => Esc::Osc,
+                (Esc::Str, 0x1b) => Esc::StrSt,
+                (Esc::Str, _) => Esc::Str,
+                (Esc::OscSt | Esc::StrSt, b'\\') => Esc::Normal,
+                // ESC sin `\` dentro de la cadena: se toma como el inicio de otra secuencia.
+                (Esc::OscSt | Esc::StrSt, _) => {
+                    self.enter(Esc::Start);
+                    self.len = 1;
+                    match b {
+                        b'[' => Esc::Csi,
+                        b']' => Esc::Osc,
+                        b'P' | b'X' | b'^' | b'_' => Esc::Str,
+                        0x1b => Esc::Start,
+                        0x20..=0x2f => Esc::Inter,
+                        _ => Esc::Normal,
+                    }
+                }
+                (Esc::Normal, _) => Esc::Normal,
+            };
         }
+    }
+
+    fn enter(&mut self, state: Esc) {
+        self.state = state;
+        self.len = 0;
     }
 }
 
@@ -442,20 +510,78 @@ enum Outgoing {
     Secret(Zeroizing<Vec<u8>>),
 }
 
+/// Cuánto puede quedar detenida una escritura (consola Serial con el control de flujo retenido,
+/// socket con el búfer lleno) antes de darla por fallida.
+const WRITE_STALL: Duration = Duration::from_secs(60);
+
+/// Escribe todo `buf`. A diferencia de `write_all`, un tiempo de espera agotado (el puerto Serial
+/// tiene 50 ms) o `WouldBlock` no es un error: se reintenta desde donde quedó hasta `WRITE_STALL`
+/// sin avance, o hasta que la conexión se cierra (`stop`).
+fn write_fully(out: &mut dyn Write, mut buf: &[u8], stop: &AtomicBool) -> std::io::Result<()> {
+    use std::io::ErrorKind::{Interrupted, TimedOut, WouldBlock, WriteZero};
+    let mut stalled = Instant::now();
+    while !buf.is_empty() {
+        match out.write(buf) {
+            Ok(0) => return Err(WriteZero.into()),
+            Ok(n) => {
+                buf = &buf[n..];
+                stalled = Instant::now();
+            }
+            Err(e) if matches!(e.kind(), Interrupted | TimedOut | WouldBlock) => {
+                if stop.load(Ordering::SeqCst) {
+                    return Err(std::io::Error::other("conexión cerrada"));
+                }
+                if stalled.elapsed() >= WRITE_STALL {
+                    return Err(std::io::Error::new(TimedOut, "el equipo no recibe datos"));
+                }
+                if e.kind() == WouldBlock {
+                    thread::sleep(Duration::from_millis(10));
+                }
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    loop {
+        match out.flush() {
+            Err(e) if matches!(e.kind(), Interrupted | TimedOut | WouldBlock) && !stop.load(Ordering::SeqCst) => {
+                if stalled.elapsed() >= WRITE_STALL {
+                    return Err(e);
+                }
+                thread::sleep(Duration::from_millis(10));
+            }
+            r => return r,
+        }
+    }
+}
+
 /// Hilo que escribe en el equipo en orden. Así una consola lenta (Telnet/Serial con el
-/// búfer lleno) no bloquea la interfaz ni el resto de las sesiones.
-fn spawn_writer(mut out: Box<dyn Write + Send>, telnet_encode: bool) -> Sender<Outgoing> {
+/// búfer lleno) no bloquea la interfaz ni el resto de las sesiones. Si la escritura falla, la
+/// conexión se cierra con el motivo (`stopper` corta el transporte): antes el hilo terminaba en
+/// silencio y la pestaña seguía «conectada» perdiendo lo tecleado.
+fn spawn_writer(mut out: Box<dyn Write + Send>, telnet_encode: bool, sink: Sink, stopper: Box<dyn FnOnce() + Send>) -> Sender<Outgoing> {
     let (tx, rx) = std::sync::mpsc::channel::<Outgoing>();
     thread::spawn(move || {
+        let mut enc = telnet::Encoder::default();
+        let stop = sink.exited.clone();
         for msg in rx {
-            let mut send = |buf: &[u8]| out.write_all(buf).and_then(|_| out.flush());
+            let mut send = |buf: &[u8]| write_fully(&mut *out, buf, &stop);
             let res = match msg {
-                Outgoing::Secret(d) if telnet_encode => send(&Zeroizing::new(telnet::encode_input(&d))),
+                Outgoing::Secret(d) if telnet_encode => send(&Zeroizing::new(enc.encode(&d))),
                 Outgoing::Secret(d) => send(&d),
-                Outgoing::Data(d) if telnet_encode => send(&telnet::encode_input(&d)),
+                Outgoing::Data(d) if telnet_encode => send(&enc.encode(&d)),
+                // Un comando Telnet tras un CR: primero el NUL que quedó pendiente.
+                Outgoing::Raw(d) if telnet_encode => match enc.take_pending() {
+                    Some(nul) => send(&[nul]).and_then(|_| send(&d)),
+                    None => send(&d),
+                },
                 Outgoing::Data(d) | Outgoing::Raw(d) => send(&d),
             };
-            if res.is_err() {
+            if let Err(e) = res {
+                // Cerrada a propósito (o ya informada por el lector): no hay nada que avisar.
+                if !stop.load(Ordering::SeqCst) {
+                    sink.close(format!("No se pudo escribir en la conexión ({e}): se cerró para no perder lo que escribas"));
+                    stopper();
+                }
                 break;
             }
         }
@@ -538,11 +664,25 @@ impl ConnectionManager {
         };
 
         let input = match &mut transport {
-            Transport::Pty { writer, .. } => spawn_writer(writer.take().ok_or("PTY sin escritura")?, false),
-            Transport::Telnet { stream, raw, .. } => {
-                spawn_writer(Box::new(stream.try_clone().map_err(|e| e.to_string())?), !*raw)
+            Transport::Pty { writer, killer, .. } => {
+                let mut k = killer.clone_killer();
+                let stopper = Box::new(move || {
+                    let _ = k.kill();
+                });
+                spawn_writer(writer.take().ok_or("PTY sin escritura")?, false, sink.clone(), stopper)
             }
-            Transport::Serial { port, .. } => spawn_writer(Box::new(port.try_clone().map_err(|e| e.to_string())?), false),
+            Transport::Telnet { stream, raw, .. } => {
+                let sock = stream.try_clone().map_err(|e| e.to_string())?;
+                let stopper = Box::new(move || {
+                    let _ = sock.shutdown(Shutdown::Both);
+                });
+                spawn_writer(Box::new(stream.try_clone().map_err(|e| e.to_string())?), !*raw, sink.clone(), stopper)
+            }
+            Transport::Serial { port, stop } => {
+                let flag = stop.clone();
+                let stopper = Box::new(move || flag.store(true, Ordering::SeqCst));
+                spawn_writer(Box::new(port.try_clone().map_err(|e| e.to_string())?), false, sink.clone(), stopper)
+            }
         };
 
         if let Some(f) = fill {
@@ -751,10 +891,12 @@ impl ConnectionManager {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
         // Reconexión: se sigue escribiendo en el mismo archivo para no fragmentar la evidencia
         // de una ventana de cambio. Solo se acepta un .log que ya exista en la carpeta de logs.
-        let writer = match resume.and_then(|p| resumable_log(dir, Path::new(p))) {
+        let mut writer = match resume.and_then(|p| resumable_log(dir, Path::new(p))) {
             Some(prev) => LogWriter::resume(&prev, dir, opts, vars)?,
             None => LogWriter::create(dir, opts, vars)?,
         };
+        // Si el disco se llena o falta permiso, la interfaz lo muestra en vez de dejar de grabar en silencio.
+        writer.watch(id, crate::logfile::notifier());
         let path = writer.path().to_string_lossy().into_owned();
         *lock(&log) = Some(writer);
         Ok(Some(path))
@@ -1333,6 +1475,8 @@ fn spawn_pty(mut cmd: CommandBuilder, cols: u16, rows: u16, sink: &Sink, erase: 
     thread::spawn(move || {
         let status = child.wait();
         thread::sleep(Duration::from_millis(150)); // deja drenar la salida pendiente
+        // "Sesión finalizada" y "Conexión cerrada por el host remoto" (Telnet) marcan un fin normal:
+        // la interfaz no reconecta sola con ellos (src/lib/reconnect.ts). No cambiar el texto.
         let msg = match status {
             Ok(st) if st.success() => "Sesión finalizada".to_string(),
             Ok(st) => format!("Proceso terminado (código {})", st.exit_code()),
@@ -1375,6 +1519,7 @@ fn open_telnet(s: &Session, cols: u16, rows: u16, sink: &Sink, raw: bool) -> Res
         })
         .ok_or_else(|| format!("No se pudo conectar a {host}:{port}: {last_err}"))?;
     let _ = stream.set_nodelay(true);
+    enable_keepalive(&stream);
 
     let shared = Arc::new(Mutex::new(TelnetShared::new(cols, rows)));
     let mut reader = stream.try_clone().map_err(|e| e.to_string())?;
@@ -1408,6 +1553,16 @@ fn open_telnet(s: &Session, cols: u16, rows: u16, sink: &Sink, raw: bool) -> Res
     });
 
     Ok(Transport::Telnet { stream, shared, raw })
+}
+
+/// TCP keepalive: sin él, un equipo que se apaga o un corte de red dejaba la pestaña "conectada"
+/// para siempre (sin tráfico no hay error de lectura) y un firewall con estado podía olvidar una
+/// sesión ociosa. Sondea tras 30 s sin tráfico y cada 10 s; el sistema corta tras sus reintentos.
+fn enable_keepalive(stream: &TcpStream) {
+    let ka = socket2::TcpKeepalive::new().with_time(Duration::from_secs(30)).with_interval(Duration::from_secs(10));
+    if let Err(e) = socket2::SockRef::from(stream).set_tcp_keepalive(&ka) {
+        eprintln!("NetTerminal: no se pudo activar TCP keepalive: {e}");
+    }
 }
 
 // ---------- Serial ----------
@@ -1612,27 +1767,30 @@ mod tests {
             }
         }
         let out = Shared::default();
-        let tx = super::spawn_writer(Box::new(out.clone()), false);
+        let (sink, _) = test_sink();
+        let tx = super::spawn_writer(Box::new(out.clone()), false, sink.clone(), Box::new(|| {}));
         for i in 0..500 {
             tx.send(super::Outgoing::Data(format!("{i},").into_bytes())).unwrap();
         }
         drop(tx);
         let expected: String = (0..500).map(|i| format!("{i},")).collect();
-        for _ in 0..50 {
-            if out.0.lock().unwrap().len() == expected.len() {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(10));
+        let t = std::time::Instant::now();
+        while out.0.lock().unwrap().len() < expected.len() && t.elapsed() < std::time::Duration::from_secs(10) {
+            std::thread::sleep(std::time::Duration::from_millis(5));
         }
         assert_eq!(String::from_utf8(out.0.lock().unwrap().clone()).unwrap(), expected);
 
         // Telnet: los datos se codifican (IAC duplicado) y los comandos Raw no.
         let out = Shared::default();
-        let tx = super::spawn_writer(Box::new(out.clone()), true);
+        let tx = super::spawn_writer(Box::new(out.clone()), true, sink, Box::new(|| {}));
         tx.send(super::Outgoing::Data(vec![255])).unwrap();
         tx.send(super::Outgoing::Raw(vec![255, 243])).unwrap();
         drop(tx);
-        std::thread::sleep(std::time::Duration::from_millis(100));
+        // Espera hasta que llegue todo (con tope amplio), sin depender de un sleep fijo.
+        let t = std::time::Instant::now();
+        while out.0.lock().unwrap().len() < 4 && t.elapsed() < std::time::Duration::from_secs(10) {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
         assert_eq!(*out.0.lock().unwrap(), vec![255, 255, 255, 243]);
     }
 
@@ -2093,21 +2251,30 @@ mod tests {
         use std::time::{Duration, Instant};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
+        // Lo que recibe el equipo, visible para la prueba mientras llega (sin sleeps de margen corto).
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::<u8>::new()));
+        let seen2 = seen.clone();
         let server = std::thread::spawn(move || {
             let (mut s, _) = listener.accept().unwrap();
             s.write_all(b"Password: ").unwrap();
-            s.set_read_timeout(Some(Duration::from_millis(1500))).unwrap();
-            let mut got = Vec::new();
+            // Tope amplio: termina con el cierre de `disconnect` (EOF), no por inactividad.
+            s.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
             let mut buf = [0u8; 64];
-            // Lee hasta ver el fin de línea de la contraseña; lo que llegue después también se anota.
             while let Ok(n) = s.read(&mut buf) {
                 if n == 0 {
                     break;
                 }
-                got.extend_from_slice(&buf[..n]);
+                seen2.lock().unwrap().extend_from_slice(&buf[..n]);
             }
-            got
+            seen2.lock().unwrap().clone()
         });
+        let wait_seen = |want: &str| {
+            let t = Instant::now();
+            while !String::from_utf8_lossy(&seen.lock().unwrap()).contains(want) {
+                assert!(t.elapsed() < Duration::from_secs(20), "el equipo no recibió {want:?}");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
         let session: crate::models::Session = serde_json::from_value(serde_json::json!({
             "name": "ro", "type": "telnet", "host": "127.0.0.1", "port": port
         }))
@@ -2137,11 +2304,7 @@ mod tests {
 
         // Antes de escribir a mano se espera el pedido de contraseña y su autocompletado: una escritura del
         // usuario lo desarma, y en una máquina lenta "show clock" podía adelantarse al prompt.
-        let t = Instant::now();
-        while !mgr.history("c1", 100).unwrap().contains("Password:") && t.elapsed() < Duration::from_secs(20) {
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        std::thread::sleep(Duration::from_millis(500));
+        wait_seen("S3cret\r");
 
         // Desactivar el modo vuelve a permitir escribir.
         mgr.set_read_only("c1", false);
@@ -2150,7 +2313,7 @@ mod tests {
         mgr.set_read_only("c1", true);
         assert_eq!(mgr.write("c1", b"reload\r").unwrap_err(), super::READ_ONLY);
 
-        std::thread::sleep(Duration::from_millis(300));
+        wait_seen("show clock\r");
         mgr.disconnect("c1");
         assert!(!mgr.is_read_only("c1"), "disconnect olvida la marca");
         let received = server.join().unwrap();
@@ -2172,24 +2335,36 @@ mod tests {
             sink.push(line.as_bytes());
             expected.extend_from_slice(line.as_bytes());
         }
-        std::thread::sleep(Duration::from_millis(50));
+        // Espera a que llegue todo (tope amplio) en vez de un sleep fijo.
+        let received = || log.lock().unwrap().iter().map(|(_, d)| d.as_ref().map_or(0, Vec::len)).sum::<usize>();
+        let t = Instant::now();
+        while received() < expected.len() && t.elapsed() < Duration::from_secs(20) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
         let msgs = log.lock().unwrap().len();
         let got: Vec<u8> = log.lock().unwrap().iter().flat_map(|(_, d)| d.clone().unwrap()).collect();
         assert_eq!(got, expected);
         println!("ráfaga: {pushes} fragmentos -> {msgs} mensajes al frontend");
         assert!(msgs < pushes / 10, "{msgs}");
 
-        // Fragmento aislado (eco de una tecla): sale sin esperar la ventana.
+        // Fragmento aislado (eco de una tecla): sale sin esperar la ventana. La decisión se prueba
+        // sin depender del reloj real (antes: latencia medida < 4 ms, que fallaba con la máquina cargada).
+        let now = Instant::now();
+        let w = super::FLUSH_WINDOW;
+        assert_eq!(super::flush_wait(None, now, false, 1), None, "sin envío previo: de inmediato");
+        assert_eq!(super::flush_wait(Some(now - w * 3), now, false, 1), None, "fuera de la ventana: de inmediato");
+        assert_eq!(super::flush_wait(Some(now), now, false, 1), Some(w), "en ráfaga: espera la ventana");
+        assert_eq!(super::flush_wait(Some(now), now, true, 1), None, "al cerrar no espera");
+        assert_eq!(super::flush_wait(Some(now), now, false, super::FLUSH_MAX), None, "con el tope lleno no espera");
+        // Y de punta a punta el fragmento llega (con tope amplio).
         log.lock().unwrap().clear();
         let t = Instant::now();
         sink.push(b"x");
         while log.lock().unwrap().is_empty() {
-            assert!(t.elapsed() < Duration::from_secs(1));
+            assert!(t.elapsed() < Duration::from_secs(10));
             std::thread::yield_now();
         }
-        let latency = log.lock().unwrap()[0].0 - t;
-        println!("latencia de un fragmento aislado: {latency:?}");
-        assert!(latency < super::FLUSH_WINDOW);
+        println!("latencia de un fragmento aislado: {:?}", log.lock().unwrap()[0].0 - t);
 
         // El cierre llega después de todos los datos.
         log.lock().unwrap().clear();
@@ -2239,6 +2414,127 @@ mod tests {
         }
     }
 
+    #[test]
+    fn telnet_socket_has_keepalive() {
+        use std::net::TcpStream;
+        use std::time::Duration;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let s = TcpStream::connect(addr).unwrap();
+        assert!(!socket2::SockRef::from(&s).keepalive().unwrap());
+        super::enable_keepalive(&s);
+        let sock = socket2::SockRef::from(&s);
+        assert!(sock.keepalive().unwrap());
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        {
+            assert_eq!(sock.tcp_keepalive_time().unwrap(), Duration::from_secs(30));
+            assert_eq!(sock.tcp_keepalive_interval().unwrap(), Duration::from_secs(10));
+        }
+    }
+
+    /// Escritor de prueba: falla con `kinds` (en orden) y luego acepta hasta `chunk` bytes por vez.
+    struct Flaky {
+        kinds: Vec<std::io::ErrorKind>,
+        chunk: usize,
+        got: std::sync::Arc<std::sync::Mutex<Vec<u8>>>,
+    }
+
+    impl std::io::Write for Flaky {
+        fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+            if !self.kinds.is_empty() {
+                return Err(self.kinds.remove(0).into());
+            }
+            let n = b.len().min(self.chunk);
+            self.got.lock().unwrap().extend_from_slice(&b[..n]);
+            Ok(n)
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn writer_retries_timeouts_and_closes_the_connection_on_failure() {
+        use std::io::ErrorKind::{BrokenPipe, Interrupted, TimedOut, WouldBlock};
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::time::{Duration, Instant};
+        // Serial con el control de flujo retenido: tiempos de espera y escrituras parciales no
+        // pierden bytes ni cierran nada (write_all se rendía con el primer TimedOut).
+        let got = std::sync::Arc::default();
+        let mut w = Flaky { kinds: vec![TimedOut, WouldBlock, Interrupted, TimedOut], chunk: 3, got: std::sync::Arc::clone(&got) };
+        super::write_fully(&mut w, b"show interfaces status\r", &AtomicBool::new(false)).unwrap();
+        assert_eq!(&got.lock().unwrap()[..], b"show interfaces status\r");
+        // Cerrada a propósito mientras espera: sale sin seguir reintentando.
+        let mut w = Flaky { kinds: vec![TimedOut; 1000], chunk: 8, got: std::sync::Arc::default() };
+        assert!(super::write_fully(&mut w, b"x", &AtomicBool::new(true)).is_err());
+
+        // Error real (socket roto): la conexión se cierra con aviso y se corta el transporte.
+        let (sink, log) = test_sink();
+        let stopped = std::sync::Arc::new(AtomicBool::new(false));
+        let st = stopped.clone();
+        let w = Flaky { kinds: vec![BrokenPipe], chunk: 8, got: std::sync::Arc::default() };
+        let tx = super::spawn_writer(Box::new(w), false, sink.clone(), Box::new(move || st.store(true, Ordering::SeqCst)));
+        tx.send(super::Outgoing::Data(b"conf t\r".to_vec())).unwrap();
+        let t = Instant::now();
+        while !log.lock().unwrap().iter().any(|(_, d)| d.is_none()) {
+            assert!(t.elapsed() < Duration::from_secs(10), "sin aviso de cierre");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(sink.exited.load(Ordering::SeqCst) && stopped.load(Ordering::SeqCst));
+        // Lo que se escriba después ya no tiene hilo de escritura: `write` lo informa como error.
+        while tx.send(super::Outgoing::Data(b"x".to_vec())).is_ok() {
+            assert!(t.elapsed() < Duration::from_secs(10));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+
+        // Cerrada a propósito (disconnect): el fallo posterior no genera otro aviso.
+        let (sink, log) = test_sink();
+        sink.exited.store(true, Ordering::SeqCst);
+        let w = Flaky { kinds: vec![BrokenPipe], chunk: 8, got: std::sync::Arc::default() };
+        let tx = super::spawn_writer(Box::new(w), false, sink, Box::new(|| panic!("no se corta dos veces")));
+        tx.send(super::Outgoing::Data(b"x".to_vec())).unwrap();
+        while tx.send(super::Outgoing::Data(b"x".to_vec())).is_ok() {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(log.lock().unwrap().is_empty());
+    }
+
+    fn strip_chunks(chunks: &[&[u8]]) -> String {
+        let mut s = super::AnsiStripper::default();
+        let mut out = Vec::new();
+        for c in chunks {
+            s.strip_into(c, &mut out);
+        }
+        String::from_utf8(out).unwrap()
+    }
+
+    #[test]
+    fn stripper_consumes_intermediates_strings_and_split_sequences() {
+        // sgr0 de terminfo (xterm): ESC ( B ESC [ m. Antes quedaba una "B" suelta.
+        assert_eq!(strip_chunks(&[b"\x1b[1mR1#\x1b(B\x1b[m show ip"]), "R1# show ip");
+        // Otros escapes con intermedios: juego de caracteres, DECALN, 7/8 bits.
+        assert_eq!(strip_chunks(&[b"a\x1b)0b\x1b#8c\x1b G\x1b%Gd"]), "abcd");
+        // DCS, SOS, PM y APC hasta ST, con BEL y "\" dentro que no los terminan.
+        assert_eq!(strip_chunks(&[b"x\x1bP1$r0m\x07a\\b\x1b\\y"]), "xy");
+        assert_eq!(strip_chunks(&[b"1\x1bXsos\x1b\\2\x1b^pm\x1b\\3\x1b_apc\x1b\\4"]), "1234");
+        // OSC con BEL y con ST; un "\" suelto dentro (ruta de OSC 7) no lo corta.
+        assert_eq!(strip_chunks(&[b"\x1b]0;R1\x07ok \x1b]7;file://h/C:\\x\x1b\\fin"]), "ok fin");
+        // Partidas entre bloques en cualquier punto.
+        assert_eq!(strip_chunks(&[b"a\x1b", b"(", b"Bb\x1bP", b"q#0;", b"2\x1b", b"\\c"]), "abc");
+        assert_eq!(strip_chunks(&[b"a\x1b]0;t", b"itulo\x1b", b"\\b"]), "ab");
+        // CAN anula la secuencia; ESC dentro de un CSI empieza otra.
+        assert_eq!(strip_chunks(&[b"a\x1b[12\x18b\x1b[1\x1b[0mc"]), "abc");
+        // DCS sin terminador: al pasar el tope se deja de consumir y el texto vuelve a verse.
+        let mut long = b"\x1bP".to_vec();
+        long.extend(std::iter::repeat_n(b'q', super::STR_MAX + 10));
+        let out = strip_chunks(&[&long, b"visible"]);
+        assert!(out.ends_with("visible") && out.len() < 64, "{}", out.len());
+        // CSI sin byte final tampoco se traga todo.
+        let mut csi = b"\x1b[".to_vec();
+        csi.extend(std::iter::repeat_n(b'1', super::CSI_MAX + 5));
+        assert!(strip_chunks(&[&csi, b"ok"]).ends_with("ok"));
+    }
+
     /// Contraseña guardada escrita a pedido de un script: solo con un pedido de login en
     /// pantalla, una vez por pedido, nunca tras un rechazo, y sin pasar por el historial, los
     /// suscriptores ni el log.
@@ -2281,7 +2577,7 @@ mod tests {
             let t = std::time::Instant::now();
             let want = String::from_utf8_lossy(b).replace('\r', "");
             while !mgr.history("c1", 10_000).unwrap().ends_with(&want) {
-                assert!(t.elapsed() < Duration::from_secs(3), "no llegó {want:?}");
+                assert!(t.elapsed() < Duration::from_secs(10), "no llegó {want:?}");
                 std::thread::sleep(Duration::from_millis(5));
             }
         };

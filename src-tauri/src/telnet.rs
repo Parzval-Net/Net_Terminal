@@ -139,17 +139,46 @@ pub fn naws(cols: u16, rows: u16) -> Vec<u8> {
     v
 }
 
-/// Escapa IAC y convierte CR en CR NUL según la NVT.
-pub fn encode_input(data: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(data.len() + 4);
-    for &b in data {
-        match b {
-            IAC => out.extend([IAC, IAC]),
-            b'\r' => out.extend([b'\r', 0]),
-            _ => out.push(b),
+/// Codifica lo que se envía por Telnet: escapa IAC y, según la NVT, un CR suelto va como CR NUL
+/// (un CR seguido de LF queda como CR LF, sin NUL de por medio). Guarda estado porque el CR LF
+/// puede venir partido entre dos escrituras: el CR del final de una escritura sale de inmediato y
+/// el NUL se decide con el byte siguiente (no se envía si es LF).
+#[derive(Default)]
+pub struct Encoder {
+    /// La escritura anterior terminó en CR y falta decidir si va el NUL.
+    pending_cr: bool,
+}
+
+impl Encoder {
+    pub fn encode(&mut self, data: &[u8]) -> Vec<u8> {
+        let mut out = Vec::with_capacity(data.len() + 4);
+        if self.pending_cr && !data.is_empty() {
+            self.pending_cr = false;
+            if data[0] != b'\n' {
+                out.push(0);
+            }
         }
+        for (i, &b) in data.iter().enumerate() {
+            match b {
+                IAC => out.extend([IAC, IAC]),
+                b'\r' => {
+                    out.push(b'\r');
+                    match data.get(i + 1) {
+                        Some(b'\n') => {}
+                        Some(_) => out.push(0),
+                        None => self.pending_cr = true,
+                    }
+                }
+                _ => out.push(b),
+            }
+        }
+        out
     }
-    out
+
+    /// El NUL pendiente, antes de un comando Telnet (IAC) que no pasa por `encode`.
+    pub fn take_pending(&mut self) -> Option<u8> {
+        std::mem::take(&mut self.pending_cr).then_some(0)
+    }
 }
 
 #[cfg(test)]
@@ -177,6 +206,33 @@ mod tests {
         assert_eq!(d1, b"x");
         assert_eq!(d2, vec![IAC]);
         assert!(r2.windows(14).any(|w| w == b"XTERM-256COLOR"));
+    }
+
+    fn encode_all(chunks: &[&[u8]]) -> Vec<u8> {
+        let mut e = Encoder::default();
+        chunks.iter().flat_map(|c| e.encode(c)).collect()
+    }
+
+    #[test]
+    fn crlf_enter_has_no_nul_and_bare_cr_does() {
+        // Enter en CRLF: CR LF tal cual (antes salía CR NUL LF).
+        assert_eq!(encode_all(&[b"show ver\r\n"]), b"show ver\r\n");
+        // Enter en CR: CR NUL, también entre comandos de un pegado.
+        assert_eq!(encode_all(&[b"a\rb\r\n"]), b"a\r\0b\r\n");
+        // IAC se duplica.
+        assert_eq!(encode_all(&[&[b'x', IAC]]), vec![b'x', IAC, IAC]);
+        // CR LF partido entre dos escrituras: sin NUL.
+        assert_eq!(encode_all(&[b"conf t\r", b"\n"]), b"conf t\r\n");
+        // CR al final y luego otro texto: el NUL va antes del texto siguiente.
+        assert_eq!(encode_all(&[b"a\r", b"b"]), b"a\r\0b");
+        assert_eq!(encode_all(&[b"\r", b"\r", b"\n"]), b"\r\0\r\n");
+        // Una escritura vacía no decide nada.
+        assert_eq!(encode_all(&[b"a\r", b"", b"\n"]), b"a\r\n");
+        let mut e = Encoder::default();
+        assert_eq!(e.encode(b"y\r"), b"y\r");
+        assert_eq!(e.take_pending(), Some(0));
+        assert_eq!(e.take_pending(), None);
+        assert_eq!(e.encode(b"\n"), b"\n");
     }
 
     #[test]

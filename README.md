@@ -21,7 +21,7 @@
 
 NetTerminal es un cliente de conexión liviano para ingenieros de redes, técnicos de telecomunicaciones y soporte. Reúne SSH, Telnet, Serial y terminal local en una sola app, con sesiones en carpetas y pestañas, un catálogo de comandos verificados por fabricante y las herramientas de red que se usan en terreno y en la oficina.
 
-Funciona en Windows 10/11, macOS (Intel y Apple Silicon) y Linux, pesa unos 8 MB y no consume CPU cuando no la estás usando.
+Funciona en Windows 10/11, macOS 13.3 o superior (Intel y Apple Silicon) y Linux, pesa unos 8 MB y no consume CPU cuando no la estás usando.
 
 <div align="center">
 
@@ -104,7 +104,7 @@ Las capturas usan datos ficticios.
 
 ### Consideraciones
 - **Serial en Linux**: tu usuario debe estar en el grupo `dialout` (o `uucp`).
-- **macOS**: la app no tiene firma de Apple; la primera vez se abre con clic derecho › Abrir.
+- **macOS**: requiere macOS 13.3 (Ventura) o superior. La interfaz usa expresiones regulares con lookbehind, que WebKit soporta desde Safari 16.4; en versiones anteriores la ventana quedaba en blanco, así que el sistema ahora avisa al abrir. La app no tiene firma de Apple; la primera vez se abre con clic derecho › Abrir.
 - **Funciones sensibles** (servidores TFTP, HTTP y FTP, traps SNMP, agentes de IA, algoritmos SSH legacy): apagadas hasta que tú las activas.
 
 ---

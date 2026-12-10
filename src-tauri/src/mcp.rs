@@ -1771,7 +1771,8 @@ mod tests {
         let out = send_on(&rx, device(tx, Duration::from_millis(40), Duration::ZERO, body, "R1#"), "show version", Duration::from_secs(5)).unwrap();
         let took = t.elapsed();
         assert!(out.contains("uptime is 3 weeks") && out.trim_end().ends_with("R1#"), "{out:?}");
-        assert!(took < Duration::from_millis(600), "tardó {took:?}");
+        // Por el prompt toma ~0,3 s; por silencio serían más de SEND_IDLE (1,5 s): holgura de 5 veces.
+        assert!(took < SEND_IDLE, "tardó {took:?}");
         // Equipo lento con una pausa larga a mitad de la salida: no se corta antes del prompt.
         let (tx, rx) = channel();
         let out = send_on(&rx, device(tx, Duration::from_millis(20), Duration::from_millis(1200), body, "R1#"), "show version", Duration::from_secs(10)).unwrap();
@@ -1781,7 +1782,9 @@ mod tests {
         let t = Instant::now();
         let out = send_on(&rx, device(tx, Duration::from_millis(30), Duration::ZERO, body, "R1#"), "show version\nshow version\nshow clock", Duration::from_secs(5)).unwrap();
         assert_eq!(out.matches("uptime is 3 weeks").count(), 3, "{out:?}");
-        assert!(t.elapsed() < Duration::from_millis(900), "tardó {:?}", t.elapsed());
+        // Por el prompt toma ~0,85 s; si una sola línea cayera al respaldo por silencio serían más de
+        // SEND_IDLE + 2 pausas (~2,1 s).
+        assert!(t.elapsed() < SEND_IDLE + SEND_SETTLE, "tardó {:?}", t.elapsed());
         // Paginador (sin prompt): como antes, termina tras el silencio.
         let (tx, rx) = channel();
         let t = Instant::now();
@@ -1973,7 +1976,7 @@ mod tests {
         }
         let t0 = std::time::Instant::now();
         assert_eq!(srv.ask_with(&areq(&client, "c"), Duration::from_secs(5), |_, _| {}).kind, VerdictKind::Busy);
-        assert!(t0.elapsed() < Duration::from_secs(1));
+        assert!(t0.elapsed() < Duration::from_secs(4), "responde ocupado sin esperar el plazo de 5 s");
         let ids: Vec<String> = srv.approvals.lock().unwrap().keys().cloned().collect();
         assert_eq!(ids.len(), MAX_PENDING_APPROVALS);
         for id in ids {

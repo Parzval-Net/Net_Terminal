@@ -160,6 +160,39 @@ impl Write for LogFile {
     }
 }
 
+impl LogFile {
+    /// Escribe ya en disco (en un log cifrado, vacía el búfer): confirma que se puede volver a grabar.
+    fn write_now(&mut self, buf: &[u8]) -> std::io::Result<()> {
+        match self {
+            LogFile::Plain(f) => f.write_all(buf),
+            LogFile::Enc(a) => a.append(buf),
+        }
+    }
+}
+
+/// Aviso a la interfaz: el log de una conexión dejó de grabar (`error`) o se retomó (`None`).
+#[derive(serde::Serialize, Clone, Debug, PartialEq)]
+pub struct LogIssue {
+    /// Id de la conexión.
+    pub conn: String,
+    pub session: String,
+    pub path: String,
+    pub error: Option<String>,
+}
+
+pub type Notifier = std::sync::Arc<dyn Fn(LogIssue) + Send + Sync>;
+
+static NOTIFIER: OnceLock<Notifier> = OnceLock::new();
+
+/// Quién avisa a la interfaz de los errores de escritura de los logs (se instala al iniciar).
+pub fn set_notifier(f: Notifier) {
+    let _ = NOTIFIER.set(f);
+}
+
+pub fn notifier() -> Option<Notifier> {
+    NOTIFIER.get().cloned()
+}
+
 /// Abre un log cifrado (`<nombre>.log.nte`). Con la carpeta bloqueada solo se puede seguir en un
 /// archivo que otra pestaña ya tiene abierto.
 fn open_enc(path: &Path, dk: Option<&crate::datacrypt::DataKey>, mode: crate::datacrypt::OpenMode) -> std::io::Result<(LogFile, bool)> {
@@ -333,6 +366,12 @@ pub struct LogWriter {
     stamp: (u64, String),
     /// Segundo Unix en que cambia el día (solo con rotación diaria).
     rotate_at: Option<u64>,
+    /// Conexión dueña del log y a quién avisar si no se puede escribir.
+    conn: String,
+    notify: Option<Notifier>,
+    /// Escritura fallando (disco lleno, sin permiso): motivo y desde cuándo. Se reintenta en cada
+    /// bloque; al volver a grabar se deja una marca con el lapso perdido.
+    failure: Option<(String, String)>,
 }
 
 impl LogWriter {
@@ -387,6 +426,41 @@ impl LogWriter {
             line_stamp: Vec::new(),
             stamp: (u64::MAX, String::new()),
             rotate_at: None,
+            conn: String::new(),
+            notify: None,
+            failure: None,
+        }
+    }
+
+    /// Conexión dueña del log y a quién avisar si deja de grabar.
+    pub fn watch(&mut self, conn: &str, notify: Option<Notifier>) {
+        self.conn = conn.to_string();
+        self.notify = notify;
+    }
+
+    fn report(&self, error: Option<String>) {
+        if let Some(n) = &self.notify {
+            n(LogIssue { conn: self.conn.clone(), session: self.vars.session.clone(), path: self.path.to_string_lossy().into_owned(), error });
+        }
+    }
+
+    /// Escribe en el archivo. Antes de `let _ = write_all`: con el disco lleno o sin permiso el log
+    /// dejaba de grabar en silencio. Al primer error se avisa una vez; mientras falle, cada bloque
+    /// reintenta primero la marca del lapso perdido y, si entra, se avisa que se retomó.
+    fn put(&mut self, buf: &[u8]) {
+        if let Some((err, since)) = &self.failure {
+            let now = jiff::ZonedDateTime::now().strftime("%Y-%m-%d %H:%M:%S").to_string();
+            let note = format!("\n── Log interrumpido entre {since} y {now} ({err}): lo recibido en ese lapso no quedó grabado ──\n");
+            if self.file.write_now(note.as_bytes()).is_err() {
+                return;
+            }
+            self.failure = None;
+            self.report(None);
+        }
+        if let Err(e) = self.file.write_all(buf) {
+            let since = jiff::ZonedDateTime::now().strftime("%Y-%m-%d %H:%M:%S").to_string();
+            self.failure = Some((e.to_string(), since));
+            self.report(Some(e.to_string()));
         }
     }
 
@@ -405,7 +479,7 @@ impl LogWriter {
     /// Texto propio de la app (separadores): sin hora ni enmascarado.
     fn marker(&mut self, text: &str) {
         self.check_rotation();
-        let _ = self.file.write_all(text.as_bytes());
+        self.put(text.as_bytes());
     }
 
     /// Cambio de día: se continúa en un archivo nuevo con la fecha nueva.
@@ -456,13 +530,13 @@ impl LogWriter {
                 self.line_start = b == b'\n';
                 out.push(b);
             }
-            let _ = self.file.write_all(&out);
+            self.put(&out);
             self.out = out;
         } else {
             if let Some(&last) = clean.last() {
                 self.line_start = last == b'\n';
             }
-            let _ = self.file.write_all(clean);
+            self.put(clean);
         }
     }
 
@@ -493,7 +567,9 @@ impl LogWriter {
             }
         }
         if !self.out.is_empty() {
-            let _ = self.file.write_all(&self.out);
+            let out = std::mem::take(&mut self.out);
+            self.put(&out);
+            self.out = out;
         }
     }
 
@@ -514,7 +590,10 @@ impl Drop for LogWriter {
     fn drop(&mut self) {
         self.out.clear();
         self.emit_line();
-        let _ = self.file.write_all(&self.out);
+        let out = std::mem::take(&mut self.out);
+        if !out.is_empty() {
+            self.put(&out);
+        }
     }
 }
 
@@ -541,6 +620,42 @@ mod tests {
         let d = std::env::temp_dir().join(format!("nt-logfile-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    /// Disco lleno o sin permiso: se avisa una vez (no por bloque), se reintenta y, al volver a
+    /// grabar, queda una marca con el lapso perdido y se avisa que se retomó.
+    #[test]
+    fn write_errors_are_reported_once_and_recovery_is_marked() {
+        let dir = tmp();
+        let ro = dir.join("solo-lectura.log");
+        std::fs::write(&ro, "").unwrap();
+        // Un archivo abierto solo para lectura: toda escritura falla, como con el disco lleno.
+        let file = LogFile::Plain(File::open(&ro).unwrap());
+        let opts = LogOptions { mask: false, ..LogOptions::default() };
+        let mut w = LogWriter::with_file(file, ro.clone(), &dir, opts, vars());
+        let seen: std::sync::Arc<Mutex<Vec<LogIssue>>> = Default::default();
+        let s2 = seen.clone();
+        w.watch("c1", Some(std::sync::Arc::new(move |i| s2.lock().unwrap().push(i))));
+        for _ in 0..5 {
+            w.write(b"show logging\r\n");
+        }
+        {
+            let got = seen.lock().unwrap();
+            assert_eq!(got.len(), 1, "un solo aviso: {got:?}");
+            assert_eq!((got[0].conn.as_str(), got[0].session.as_str()), ("c1", "core sw/01"));
+            assert!(got[0].error.is_some());
+        }
+        // Se resuelve (hay espacio de nuevo): marca con el lapso y aviso de que se retomó.
+        let ok = dir.join("ok.log");
+        w.file = LogFile::Plain(OpenOptions::new().create(true).append(true).open(&ok).unwrap());
+        w.write(b"R1#\r\n");
+        drop(w);
+        let got = seen.lock().unwrap();
+        assert_eq!(got.len(), 2);
+        assert_eq!(got[1].error, None);
+        let text = std::fs::read_to_string(&ok).unwrap();
+        assert!(text.contains("── Log interrumpido entre ") && text.ends_with("R1#\n"), "{text:?}");
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

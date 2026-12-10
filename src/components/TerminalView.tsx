@@ -13,6 +13,8 @@ import { ConnStatus, Session } from "../types";
 import { fontStack } from "../lib/theme";
 import { Settings, logOptions } from "../lib/settings";
 import { setLogging } from "../lib/api";
+import { writeConn } from "../lib/connWrite";
+import { type NoRetry, hostKeyMessage, lastSent, noRetryReason } from "../lib/reconnect";
 import { alertHighlights } from "../lib/alerts";
 import { StreamHighlighter, compile, effectiveRules } from "../lib/highlight";
 import { backspaceMode, backspaceSeq, translateBackspace } from "../lib/backspace";
@@ -470,7 +472,7 @@ export const TerminalView = memo(function TerminalView({ id, session, active, vi
         // Solo lectura: los comandos al conectar tampoco se envían.
         if (readOnlyRef.current) return notify(`${READ_ONLY_MSG}: no se envían los comandos al conectar`);
         const sent = Date.now();
-        await invoke("write", { id: connId, data: line + newline() }).catch(() => {});
+        await writeConn(connId, line + newline()).catch(() => {});
         await waitReady(connId, sent, 5000);
       }
     };
@@ -530,6 +532,7 @@ export const TerminalView = memo(function TerminalView({ id, session, active, vi
       };
       channels = [onData as Channel<unknown>];
       const onExit = (reason: string) => {
+        let stop: NoRetry = null;
         hl.flush();
         setStatus("closed");
         if (established || (connectedAt && Date.now() - connectedAt > 60_000)) retries = 0;
@@ -561,6 +564,13 @@ export const TerminalView = memo(function TerminalView({ id, session, active, vi
           notifyScpExit(sessionRef.current.id, reason);
           // Transferencia SCP: no se repite con Enter para no sobrescribir por accidente.
           term.write(`\r\n${dim(`── ${reason}. Transferencia terminada: puedes cerrar esta pestaña ──`)}\r\n`);
+        } else if (!manualClose && (stop = noRetryReason(reason, t, lastSent(connId))) && (stop === "hostkey" || sessionRef.current.auto_reconnect)) {
+          // Llave del equipo cambiada (ssh rechaza en cada intento), fin normal o `exit` deliberado: no se reconecta solo.
+          const why =
+            stop === "hostkey"
+              ? hostKeyMessage(sessionRef.current.host ?? "", sessionRef.current.port)
+              : "La sesión terminó normalmente: no se reconecta sola · Enter: reconectar";
+          term.write(`\r\n${dim(`── ${reason}. ${why} ──`)}\r\n`);
         } else if (!manualClose && sessionRef.current.auto_reconnect && !established && AUTH_REJECTED.test(t)) {
           // Credencial rechazada: reintentar solo con la misma contraseña puede bloquear la cuenta (TACACS, RADIUS, AD).
           term.write(`\r\n${dim(`── ${reason}. El equipo rechazó la credencial: no se reconecta solo para no bloquear la cuenta · Enter: reintentar ──`)}\r\n`);
@@ -589,18 +599,21 @@ export const TerminalView = memo(function TerminalView({ id, session, active, vi
         term.focus();
       }
       try {
+        const [cols, rows] = [term.cols, term.rows];
         await invoke("connect", {
           id: connId,
           // Modo de Retroceso ya resuelto: con BS, la PTY de ssh borra con ^H y se lo informa al servidor.
           session: { ...s, backspace: backspaceMode(s) },
-          cols: term.cols,
-          rows: term.rows,
+          cols,
+          rows,
           onData,
         });
         if (disposed || connIdRef.current !== connId) {
           invoke("disconnect", { id: connId }).catch(() => {});
           return;
         }
+        // Un cambio de tamaño mientras conectaba no llegó (la conexión aún no existía): se reenvía.
+        if (term.cols !== cols || term.rows !== rows) invoke("resize", { id: connId, cols: term.cols, rows: term.rows }).catch(() => {});
         if (statusRef.current === "connecting") {
           setStatus("connected");
           connectedAt = Date.now();
@@ -1028,7 +1041,7 @@ export const TerminalView = memo(function TerminalView({ id, session, active, vi
       const s = sessionRef.current;
       if (s.local_echo) term.write(data.replace(/\r/g, "\r\n").replace(/[\x7f\b]/g, "\b \b"));
       const out = s.newline && s.newline !== "cr" ? data.replace(/\r/g, newline()) : data;
-      invoke("write", { id: connIdRef.current, data: out }).catch(() => {});
+      writeConn(connIdRef.current, out).catch(() => {});
     }
 
     // Al equipo solo le llega el tamaño final de un arrastre (un window-change por columna redibuja su prompt).
@@ -1228,20 +1241,20 @@ export const TerminalView = memo(function TerminalView({ id, session, active, vi
         const data = text.replace(/\r?\n/g, newline());
         if (lineDelayMs <= 0) {
           autoMark();
-          await invoke("write", { id: connIdRef.current, data });
+          await writeConn(connIdRef.current, data);
           return;
         }
         const lines = data.split(/(?<=\r\n|\r(?!\n)|(?<!\r)\n)/);
         for (const line of lines) {
           if (disposed || statusRef.current !== "connected" || readOnlyRef.current) break;
           autoMark();
-          await invoke("write", { id: connIdRef.current, data: line });
+          await writeConn(connIdRef.current, line);
           await new Promise((r) => setTimeout(r, lineDelayMs));
         }
       },
       type: (text) => {
         if (readOnlyRef.current) return notify(READ_ONLY_MSG);
-        if (statusRef.current === "connected") invoke("write", { id: connIdRef.current, data: text }).catch(() => {});
+        if (statusRef.current === "connected") writeConn(connIdRef.current, text).catch(() => {});
         term.focus();
       },
       disconnect,

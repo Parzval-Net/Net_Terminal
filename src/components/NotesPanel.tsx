@@ -1,4 +1,5 @@
 import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { failText } from "../lib/errors";
 import { invoke } from "@tauri-apps/api/core";
 import { notesCall } from "../lib/api";
 import type { ITheme } from "@xterm/xterm";
@@ -648,7 +649,7 @@ export const NotesPanel = memo(function NotesPanel(p: Props) {
                 }}
               />
               <MenuItem icon={<Pencil size={13} />} label="Renombrar" onClick={() => { if (current) setRenaming(current); setMenuOpen(false); }} />
-              <MenuItem icon={<FolderOpen size={14} />} label="Abrir carpeta de notas" onClick={() => { invoke("open_dir", { which: "notes" }); setMenuOpen(false); }} />
+              <MenuItem icon={<FolderOpen size={14} />} label="Abrir carpeta de notas" onClick={() => { invoke("open_dir", { which: "notes" }).catch((e) => flash(failText("abrir la carpeta de notas", e))); setMenuOpen(false); }} />
               <div className="my-1 border-t border-line" />
               <MenuItem
                 icon={<Trash2 size={13} />}

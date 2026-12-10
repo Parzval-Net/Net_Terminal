@@ -1,3 +1,4 @@
+mod appclose;
 mod auditrules;
 mod autofill;
 mod backups;
@@ -479,7 +480,8 @@ async fn connect(
 }
 
 // async: corre fuera del hilo principal, que entrega la salida al webview; así una
-// ráfaga de salida no deja las teclas en cola.
+// ráfaga de salida no deja las teclas en cola. Cada invoke corre en su propia tarea: el orden lo
+// garantiza la interfaz (src/lib/connWrite.ts), con a lo más una escritura en vuelo por conexión.
 #[tauri::command(async)]
 fn write(id: String, data: String, app: tauri::AppHandle, state: State<'_, AppState>) -> Result<(), String> {
     // Una sesión tomada por un script no recibe lo tecleado: se mezclaría con el script.
@@ -1297,7 +1299,9 @@ fn macos_menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::
                     &P::hide(app, None)?,
                     &P::hide_others(app, None)?,
                     &P::separator(app)?,
-                    &P::quit(app, None)?,
+                    // Salir propio en vez del predefinido: `terminate:` cierra sin pasar por
+                    // `ExitRequested` y no se podía pedir confirmación con sesiones activas.
+                    &MenuItem::with_id(app, "quit", "Salir de NetTerminal", true, Some("CmdOrCtrl+Q"))?,
                 ],
             )?,
             &Submenu::with_items(
@@ -1425,6 +1429,19 @@ pub fn run() {
         .on_menu_event(|app, event| {
             if event.id() == "settings" {
                 let _ = app.emit("open-settings", ());
+            } else if event.id() == "quit" && !appclose::intercept(app) {
+                appclose::quit(app);
+            }
+        })
+        // La X de la ventana, Alt+F4 o "Cerrar ventana" de la barra de tareas: se confirma como
+        // al salir (la app tiene una sola ventana; cerrarla cierra la app).
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                if appclose::intercept(window.app_handle()) {
+                    api.prevent_close();
+                } else {
+                    window.app_handle().state::<appclose::CloseGate>().approve();
+                }
             }
         })
         .setup(|app| {
@@ -1473,6 +1490,7 @@ pub fn run() {
                 creds.attach_data(sh);
             }
             app.manage(updates::Pending::default());
+            app.manage(appclose::CloseGate::default());
             app.manage(AppState {
                 store: if encrypted { SessionStore::deferred(&data_dir) } else { SessionStore::new(&data_dir) },
                 conns: ConnectionManager::default(),
@@ -1490,6 +1508,12 @@ pub fn run() {
                 crypt,
             });
             datamode::install_notifier(app.handle());
+            {
+                let app = app.handle().clone();
+                logfile::set_notifier(std::sync::Arc::new(move |issue| {
+                    let _ = app.emit("log-issue", issue);
+                }));
+            }
             // Bloqueo automático de la bóveda según los ajustes guardados, sin esperar a la interfaz
             // (que lo vuelve a enviar al cargar; si no llega, igual queda aplicado).
             {
@@ -1500,6 +1524,9 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            appclose::app_close_ack,
+            appclose::app_close_cancel,
+            appclose::app_quit,
             list_sessions,
             save_session,
             delete_session,
@@ -1663,16 +1690,28 @@ pub fn run() {
             std::process::exit(1);
         }
     };
-    app.run(|app, event| {
+    app.run(|app, event| match event {
+        // Salida pedida por código (no la del reinicio de una actualización, que Tauri no deja
+        // detener, ni la de la última ventana ya cerrada): pasa por la misma confirmación.
+        tauri::RunEvent::ExitRequested { code: Some(code), api, .. }
+            if code != tauri::RESTART_EXIT_CODE && !app.webview_windows().is_empty() =>
+        {
+            if appclose::intercept(app) {
+                api.prevent_exit();
+            }
+        }
         // La llave de la bóveda y la de la nota abierta se borran de memoria al salir.
-        if let tauri::RunEvent::Exit = event {
+        tauri::RunEvent::Exit => {
             if let Some(state) = app.try_state::<AppState>() {
-                // Lo pendiente de los logs cifrados queda en disco antes de salir.
+                // `process::exit` no corre los Drop: los logs abiertos se cierran aquí para que la
+                // línea a medias (log enmascarado) quede en disco, y luego se vacían los cifrados.
+                state.conns.stop_all_logging();
                 datacrypt::flush_all(None);
                 state.creds.lock();
                 state.secure_notes.lock();
             }
         }
+        _ => {}
     });
 }
 

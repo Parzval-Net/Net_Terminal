@@ -181,6 +181,9 @@ pub struct Guard {
     last_emit: AtomicU64,
     emit: Emit,
     on_idle: Box<dyn Fn() + Send + Sync>,
+    /// Reloj manual de las pruebas (ms): sin él, los plazos dependían de `sleep` con márgenes cortos.
+    #[cfg(test)]
+    manual: std::sync::OnceLock<Arc<AtomicU64>>,
 }
 
 /// Marca una operación válida en curso (transferencia, sesión FTP autenticada) mientras vive.
@@ -208,10 +211,16 @@ impl Guard {
             last_emit: AtomicU64::new(u64::MAX),
             emit,
             on_idle,
+            #[cfg(test)]
+            manual: std::sync::OnceLock::new(),
         })
     }
 
     fn now_ms(&self) -> u64 {
+        #[cfg(test)]
+        if let Some(c) = self.manual.get() {
+            return c.load(Ordering::SeqCst);
+        }
         self.t0.elapsed().as_millis() as u64
     }
 
@@ -388,7 +397,14 @@ mod tests {
         let id = idled.clone();
         let r = Resolved { bind: ip("127.0.0.1"), allow: list(allow), idle: idle_ms.map(Duration::from_millis) };
         let g = Guard::new("tftp", &r, Arc::new(move |k, v| ev.lock().unwrap().push((k, v))), Box::new(move || id.store(true, Ordering::SeqCst)));
+        // Reloj manual: los plazos se prueban avanzándolo, sin depender del tiempo real.
+        let _ = g.manual.set(Arc::default());
         (g, events, idled)
+    }
+
+    /// Avanza el reloj manual de la guardia `ms` milisegundos.
+    fn tick(g: &Guard, ms: u64) {
+        g.manual.get().expect("guardia con reloj manual").fetch_add(ms, Ordering::SeqCst);
     }
 
     #[test]
@@ -410,7 +426,7 @@ mod tests {
         assert!(!g.admit(ip("198.51.100.3")));
         assert!(g.pulse(&flag));
         assert_eq!(events.lock().unwrap().len(), 1, "limitado a uno por segundo");
-        std::thread::sleep(Duration::from_millis(1100));
+        tick(&g, 1100);
         assert!(g.pulse(&flag));
         assert_eq!(events.lock().unwrap().len(), 2);
         assert_eq!(events.lock().unwrap()[1].1["rejected"], 3);
@@ -420,7 +436,7 @@ mod tests {
     fn rejected_traffic_does_not_keep_the_server_alive() {
         let (g, _, _) = guard(&["10.0.0.0/24"], Some(120));
         for _ in 0..5 {
-            std::thread::sleep(Duration::from_millis(40));
+            tick(&g, 40);
             assert!(!g.admit(ip("198.51.100.1")));
         }
         assert!(g.idle_expired());
@@ -431,18 +447,18 @@ mod tests {
         // Un escáner desde una IP permitida (o sin filtro) que no completa nada útil.
         let (g, _, _) = guard(&[], Some(120));
         for _ in 0..5 {
-            std::thread::sleep(Duration::from_millis(40));
+            tick(&g, 40);
             assert!(g.admit(ip("203.0.113.7")), "se atiende, pero no cuenta como actividad");
         }
         assert!(g.idle_expired());
         // Una operación válida sí reinicia el plazo.
         g.touch();
         assert!(!g.idle_expired());
-        std::thread::sleep(Duration::from_millis(130));
+        tick(&g, 130);
         assert!(g.idle_expired());
         // Y una operación en curso la sostiene.
         let b = g.busy();
-        std::thread::sleep(Duration::from_millis(130));
+        tick(&g, 130);
         assert!(!g.idle_expired());
         drop(b);
         assert!(!g.idle_expired());
@@ -453,12 +469,12 @@ mod tests {
         let (g, events, idled) = guard(&[], Some(150));
         let flag = AtomicBool::new(true);
         assert!(g.pulse(&flag) && flag.load(Ordering::SeqCst));
-        std::thread::sleep(Duration::from_millis(100));
+        tick(&g, 100);
         assert!(g.admit(ip("10.0.0.1")));
         g.touch(); // actividad válida: reinicia el plazo
-        std::thread::sleep(Duration::from_millis(100));
+        tick(&g, 100);
         assert!(g.pulse(&flag), "100 ms desde la última actividad: sigue activo");
-        std::thread::sleep(Duration::from_millis(100));
+        tick(&g, 100);
         assert!(!g.pulse(&flag));
         assert!(!flag.load(Ordering::SeqCst) && idled.load(Ordering::SeqCst));
         let ev = events.lock().unwrap();
@@ -471,18 +487,18 @@ mod tests {
     fn transfers_in_progress_are_not_idle() {
         let (g, _, _) = guard(&[], Some(60));
         let busy = g.busy();
-        std::thread::sleep(Duration::from_millis(150));
+        tick(&g, 150);
         assert!(!g.idle_expired(), "una transferencia larga no se corta");
         drop(busy);
         assert!(!g.idle_expired(), "al terminar cuenta como actividad");
-        std::thread::sleep(Duration::from_millis(100));
+        tick(&g, 100);
         assert!(g.idle_expired());
     }
 
     #[test]
     fn idle_disabled_never_expires() {
         let (g, _, _) = guard(&[], None);
-        std::thread::sleep(Duration::from_millis(50));
+        tick(&g, 50);
         assert!(!g.idle_expired());
     }
 }

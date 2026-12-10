@@ -43,6 +43,11 @@ pub(crate) fn emit(app: &AppHandle, job: &str, kind: &'static str, text: String,
 }
 
 impl Jobs {
+    /// Herramientas en curso (procesos y tareas cancelables).
+    pub fn active(&self) -> usize {
+        self.children.lock().unwrap().len() + self.cancels.lock().unwrap().len()
+    }
+
     pub fn stop(&self, job: &str) {
         if let Some(c) = self.children.lock().unwrap().remove(job) {
             let _ = c.lock().unwrap().kill();
