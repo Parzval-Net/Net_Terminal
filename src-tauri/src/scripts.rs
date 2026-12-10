@@ -1719,7 +1719,7 @@ mod tests {
         std::thread::sleep(Duration::from_millis(100));
         b.stop.store(true, Ordering::SeqCst);
         assert_eq!(h.join().unwrap()["code"], "cancelled");
-        assert!(start.elapsed() < Duration::from_secs(2));
+        assert!(start.elapsed() < Duration::from_secs(20), "no esperó los 60 s del plazo");
     }
 
     #[test]

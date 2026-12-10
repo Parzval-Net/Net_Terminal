@@ -70,14 +70,13 @@ assert.equal(r2.items[0].steps.length, 2);
 assert.match(r2.items[0].steps[0].note, /se respondió que no/);
 assert.match(L.labReport(r2), /^===== fw-a: ERROR/);
 
-// Detener: no se ejecutan más líneas.
+// Detener: no se ejecutan más líneas. Se detiene durante la línea "b" (sin depender de un timer).
 const slow = async (conn, cmd) => {
-  await new Promise((r) => setTimeout(r, 20));
+  if (cmd === "b") L.stopLab();
+  await new Promise((r) => setTimeout(r, 1));
   return { ok: true, output: cmd };
 };
 const p = L.runLab([targets[0]], ["a", "b", "c", "d"], { stopOnError: true, parallel: 1, answer: false, conn: (id) => conns[id], exec: slow });
-await new Promise((r) => setTimeout(r, 30));
-L.stopLab();
 const r3 = await p;
 assert.equal(r3.items[0].status, "stopped");
 assert.ok(r3.items[0].steps.length < 4);

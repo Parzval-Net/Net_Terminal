@@ -1377,6 +1377,24 @@ const EXEC_PROMPTS = {
     }
     return best;
   };
+  // Velocidad de esta máquina ahora: una carga de referencia fija (recorrer 3.000 textos 20 veces),
+  // ajena al código de sugerencias, que en un equipo de desarrollo toma unos 2,5 ms. El límite se escala
+  // por cuánto más lenta corre aquí (CI compartido, otro build en paralelo, núcleos de eficiencia), con
+  // tope: así un umbral en µs no depende de la máquina y sigue atrapando una regresión de orden.
+  const REF_DEV_MS = 2.5;
+  const refWords = Array.from({ length: 3000 }, (_, i) => `show interface eth${i % 48}/${i} status detail ${i * 7919}`);
+  const reference = () => {
+    let best = Infinity;
+    for (let r = 0; r < 7; r++) {
+      const a = performance.now();
+      let n = 0;
+      for (let k = 0; k < 20; k++) for (const w of refWords) if (w.startsWith("show interface eth1") && w.includes(String(k))) n++;
+      best = Math.min(best, performance.now() - a);
+      if (n < 0) throw new Error("inalcanzable");
+    }
+    return best;
+  };
+  let refMs = reference();
   const measured = queries.map((x) => [perKey(x, 5), x]);
   // Con la máquina ocupada (otro build o test en paralelo) una tanda puede salir lenta. Antes de
   // concluir se vuelven a medir, con más tandas, TODAS las consultas sobre la mitad del límite
@@ -1386,6 +1404,7 @@ const EXEC_PROMPTS = {
   const cpu0 = process.cpuUsage();
   const wall0 = performance.now();
   for (const m of slow) m[0] = perKey(m[1], 50);
+  if (slow.length) refMs = Math.max(refMs, reference());
   // Carga sostenida (más procesos que núcleos): el proceso recibe menos CPU que el tiempo
   // transcurrido o el promedio de carga supera los núcleos, y todo corre más lento por igual
   // (en Apple Silicon, además, pasa a núcleos de eficiencia). Ahí el límite se duplica: sigue
@@ -1394,17 +1413,18 @@ const EXEC_PROMPTS = {
   const { user, system } = process.cpuUsage(cpu0);
   const loaded = slow.length > 0 && (wall > 50 && (user + system) / 1000 < wall * 0.9 || loadavg()[0] > cpus().length * 0.75);
   // En CI (máquinas compartidas de GitHub, unas 2 veces más lentas que un equipo de desarrollo) el
-  // límite también se duplica: sigue atrapando una regresión de orden sin fallar por el ruido de la
-  // máquina, como pasó con 20,1 y 21,6 µs en peores casos que en un equipo normal dan unos 10 µs.
-  const slack = (loaded ? 2 : 1) * (process.env.CI ? 2 : 1);
-  const limit = LIMIT * slack;
+  // límite fijo fallaba por ruido (20,1 y 21,6 µs en peores casos que en un equipo normal dan unos
+  // 10 µs): ahora se escala por la velocidad medida (`refMs`), con tope de 8 veces.
+  const speed = Math.min(8, Math.max(1, refMs / REF_DEV_MS));
+  const slack = (loaded ? 2 : 1) * speed;
+  const limit = Math.round(LIMIT * slack * 10) / 10;
   let worst = 0;
   let worstQ = "";
   for (const [us, [idx, q]] of measured) if (us > worst) (worst = us), (worstQ = `${idx.platform} "${q}"`);
   console.log(
     `rendimiento: ${total} comandos, ${platforms.length} plataformas · índice ${build.toFixed(2)} ms/plataforma · ` +
       `texto gris ${ghostUs.toFixed(2)} µs · lista ${listUs.toFixed(2)} µs (${queries.length} búsquedas, con historial) · ` +
-      `peor caso por tecla ${worst.toFixed(1)} µs (${worstQ})${slack > 1 ? ` · ${loaded ? "máquina con carga" : "CI"}: límite ${limit} µs` : ""}`,
+      `peor caso por tecla ${worst.toFixed(1)} µs (${worstQ}) · referencia ${refMs.toFixed(2)} ms${slack > 1 ? ` · ${loaded ? "máquina con carga, " : ""}límite ${limit} µs` : ""}`,
   );
   assert.ok(worst < limit, `peor caso por tecla bajo ${limit} µs (${worst.toFixed(1)} µs)`);
 }

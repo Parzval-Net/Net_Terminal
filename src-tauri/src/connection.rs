@@ -287,13 +287,11 @@ impl Outbox {
                         p = self.ready.wait(p).unwrap_or_else(|e| e.into_inner());
                         continue;
                     }
-                    // En ráfaga (envío reciente): espera al fin de la ventana para agrupar.
-                    let due = last.map(|l| l + FLUSH_WINDOW).filter(|_| !p.closed && p.buf.len() < FLUSH_MAX);
-                    match due.and_then(|d| d.checked_duration_since(Instant::now())) {
-                        Some(left) if !left.is_zero() => {
+                    match flush_wait(last, Instant::now(), p.closed, p.buf.len()) {
+                        Some(left) => {
                             p = self.ready.wait_timeout(p, left).unwrap_or_else(|e| e.into_inner()).0;
                         }
-                        _ => break,
+                        None => break,
                     }
                 }
             }
@@ -301,6 +299,14 @@ impl Outbox {
             last = Some(Instant::now());
         }
     }
+}
+
+/// Cuánto esperar antes de enviar lo pendiente: nada si es un fragmento aislado (sin envío en la
+/// última ventana), si ya hay `FLUSH_MAX` o si se cierra; en ráfaga (envío reciente), hasta el fin
+/// de la ventana para agrupar.
+fn flush_wait(last: Option<Instant>, now: Instant, closed: bool, pending: usize) -> Option<Duration> {
+    let due = last.map(|l| l + FLUSH_WINDOW).filter(|_| !closed && pending < FLUSH_MAX)?;
+    due.checked_duration_since(now).filter(|left| !left.is_zero())
 }
 
 /// Al soltarse el último `Sink`, el hilo envía lo pendiente y termina.
@@ -2245,21 +2251,30 @@ mod tests {
         use std::time::{Duration, Instant};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
+        // Lo que recibe el equipo, visible para la prueba mientras llega (sin sleeps de margen corto).
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::<u8>::new()));
+        let seen2 = seen.clone();
         let server = std::thread::spawn(move || {
             let (mut s, _) = listener.accept().unwrap();
             s.write_all(b"Password: ").unwrap();
-            s.set_read_timeout(Some(Duration::from_millis(1500))).unwrap();
-            let mut got = Vec::new();
+            // Tope amplio: termina con el cierre de `disconnect` (EOF), no por inactividad.
+            s.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
             let mut buf = [0u8; 64];
-            // Lee hasta ver el fin de línea de la contraseña; lo que llegue después también se anota.
             while let Ok(n) = s.read(&mut buf) {
                 if n == 0 {
                     break;
                 }
-                got.extend_from_slice(&buf[..n]);
+                seen2.lock().unwrap().extend_from_slice(&buf[..n]);
             }
-            got
+            seen2.lock().unwrap().clone()
         });
+        let wait_seen = |want: &str| {
+            let t = Instant::now();
+            while !String::from_utf8_lossy(&seen.lock().unwrap()).contains(want) {
+                assert!(t.elapsed() < Duration::from_secs(20), "el equipo no recibió {want:?}");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
         let session: crate::models::Session = serde_json::from_value(serde_json::json!({
             "name": "ro", "type": "telnet", "host": "127.0.0.1", "port": port
         }))
@@ -2289,11 +2304,7 @@ mod tests {
 
         // Antes de escribir a mano se espera el pedido de contraseña y su autocompletado: una escritura del
         // usuario lo desarma, y en una máquina lenta "show clock" podía adelantarse al prompt.
-        let t = Instant::now();
-        while !mgr.history("c1", 100).unwrap().contains("Password:") && t.elapsed() < Duration::from_secs(20) {
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        std::thread::sleep(Duration::from_millis(500));
+        wait_seen("S3cret\r");
 
         // Desactivar el modo vuelve a permitir escribir.
         mgr.set_read_only("c1", false);
@@ -2302,7 +2313,7 @@ mod tests {
         mgr.set_read_only("c1", true);
         assert_eq!(mgr.write("c1", b"reload\r").unwrap_err(), super::READ_ONLY);
 
-        std::thread::sleep(Duration::from_millis(300));
+        wait_seen("show clock\r");
         mgr.disconnect("c1");
         assert!(!mgr.is_read_only("c1"), "disconnect olvida la marca");
         let received = server.join().unwrap();
@@ -2324,24 +2335,36 @@ mod tests {
             sink.push(line.as_bytes());
             expected.extend_from_slice(line.as_bytes());
         }
-        std::thread::sleep(Duration::from_millis(50));
+        // Espera a que llegue todo (tope amplio) en vez de un sleep fijo.
+        let received = || log.lock().unwrap().iter().map(|(_, d)| d.as_ref().map_or(0, Vec::len)).sum::<usize>();
+        let t = Instant::now();
+        while received() < expected.len() && t.elapsed() < Duration::from_secs(20) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
         let msgs = log.lock().unwrap().len();
         let got: Vec<u8> = log.lock().unwrap().iter().flat_map(|(_, d)| d.clone().unwrap()).collect();
         assert_eq!(got, expected);
         println!("ráfaga: {pushes} fragmentos -> {msgs} mensajes al frontend");
         assert!(msgs < pushes / 10, "{msgs}");
 
-        // Fragmento aislado (eco de una tecla): sale sin esperar la ventana.
+        // Fragmento aislado (eco de una tecla): sale sin esperar la ventana. La decisión se prueba
+        // sin depender del reloj real (antes: latencia medida < 4 ms, que fallaba con la máquina cargada).
+        let now = Instant::now();
+        let w = super::FLUSH_WINDOW;
+        assert_eq!(super::flush_wait(None, now, false, 1), None, "sin envío previo: de inmediato");
+        assert_eq!(super::flush_wait(Some(now - w * 3), now, false, 1), None, "fuera de la ventana: de inmediato");
+        assert_eq!(super::flush_wait(Some(now), now, false, 1), Some(w), "en ráfaga: espera la ventana");
+        assert_eq!(super::flush_wait(Some(now), now, true, 1), None, "al cerrar no espera");
+        assert_eq!(super::flush_wait(Some(now), now, false, super::FLUSH_MAX), None, "con el tope lleno no espera");
+        // Y de punta a punta el fragmento llega (con tope amplio).
         log.lock().unwrap().clear();
         let t = Instant::now();
         sink.push(b"x");
         while log.lock().unwrap().is_empty() {
-            assert!(t.elapsed() < Duration::from_secs(1));
+            assert!(t.elapsed() < Duration::from_secs(10));
             std::thread::yield_now();
         }
-        let latency = log.lock().unwrap()[0].0 - t;
-        println!("latencia de un fragmento aislado: {latency:?}");
-        assert!(latency < super::FLUSH_WINDOW);
+        println!("latencia de un fragmento aislado: {:?}", log.lock().unwrap()[0].0 - t);
 
         // El cierre llega después de todos los datos.
         log.lock().unwrap().clear();
@@ -2554,7 +2577,7 @@ mod tests {
             let t = std::time::Instant::now();
             let want = String::from_utf8_lossy(b).replace('\r', "");
             while !mgr.history("c1", 10_000).unwrap().ends_with(&want) {
-                assert!(t.elapsed() < Duration::from_secs(3), "no llegó {want:?}");
+                assert!(t.elapsed() < Duration::from_secs(10), "no llegó {want:?}");
                 std::thread::sleep(Duration::from_millis(5));
             }
         };
