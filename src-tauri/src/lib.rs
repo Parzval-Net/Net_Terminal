@@ -480,7 +480,8 @@ async fn connect(
 }
 
 // async: corre fuera del hilo principal, que entrega la salida al webview; así una
-// ráfaga de salida no deja las teclas en cola.
+// ráfaga de salida no deja las teclas en cola. Cada invoke corre en su propia tarea: el orden lo
+// garantiza la interfaz (src/lib/connWrite.ts), con a lo más una escritura en vuelo por conexión.
 #[tauri::command(async)]
 fn write(id: String, data: String, app: tauri::AppHandle, state: State<'_, AppState>) -> Result<(), String> {
     // Una sesión tomada por un script no recibe lo tecleado: se mezclaría con el script.

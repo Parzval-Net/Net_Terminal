@@ -1,5 +1,5 @@
 import type { Dispatch, MutableRefObject, SetStateAction } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { writeConn } from "../../../lib/connWrite";
 import { afterEcho, classifyHopScreen } from "../../../lib/hopTab";
 import { ConfirmDialog } from "../../ConfirmDialog";
 import type { TerminalRef } from "../FileManager";
@@ -77,7 +77,7 @@ export function HopDialogs({
             // La pantalla pudo cambiar mientras se decidía: solo se contesta si la pregunta sigue ahí.
             const cur = liveRef.current.terminals.find((x) => x.connId === k.conn);
             const s = classifyHopScreen(afterEcho(cur?.screen?.(30) ?? "", k.cmd));
-            if (s.kind === "hostkey") invoke("write", { id: k.conn, data: `${s.answer}\r` }).catch((e) => setMsg(String(e)));
+            if (s.kind === "hostkey") writeConn(k.conn, `${s.answer}\r`).catch((e) => setMsg(String(e)));
           }}
         />
       )}

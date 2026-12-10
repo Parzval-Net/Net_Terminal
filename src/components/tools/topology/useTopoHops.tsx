@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { Route, SquareTerminal } from "lucide-react";
 import { atPrompt } from "../../../lib/cliText";
+import { writeConn } from "../../../lib/connWrite";
 import { CredStatus, credStatus } from "../../../lib/credentials";
 import {
   CameFrom,
@@ -326,7 +327,7 @@ export function useTopoHops({
         // pivote): si el pivote entró con llave, el primer "Password:" sería el del vecino y recibiría la del
         // pivote. Esa solo llega al vecino por hop_type_password, con la casilla marcada. Sin desarme no se envía.
         invoke("disarm_autofill", { conn: id })
-          .then(() => invoke("write", { id, data: a.data }))
+          .then(() => writeConn(id, a.data))
           .catch((e) => setMsg(String(e)));
         setMsg(`Enviado "${r.job.cmd}" en la pestaña "${t.name}"${r.job.steps.length > 1 ? ` (paso ${a.step + 1} de ${r.job.steps.length})` : ""}: ${st?.cred ? "se escribe la contraseña sola" : `autentícate en ${r.job.neighbor} si lo pide`}.`);
         // El pivote se registra con el nombre que mostró su prompt.
@@ -501,7 +502,7 @@ export function useTopoHops({
     const here = topoRef.current.nodes.find((n) => n.id === nodeId(names[names.length - 1]));
     const seen = vendorFromPrompt((term.screen?.(4) ?? "").replace(/\r/g, "").trimEnd());
     const cmd = backCommand(seen ?? vendorOfPlatform(here?.platform));
-    invoke("write", { id: term.connId, data: `${cmd}\r` }).catch((e) => setMsg(String(e)));
+    writeConn(term.connId, `${cmd}\r`).catch((e) => setMsg(String(e)));
     const tabId = term.tabId;
     setRoutes((m) => ({ ...m, [tabId]: truncateRoute(termRoute, termRoute.steps.length - 1) }));
     setMsg(`Enviado "${cmd}": esa pestaña vuelve a ${names[names.length - 2]}.`);
