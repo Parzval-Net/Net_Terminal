@@ -1571,6 +1571,8 @@ fn spawn_pty(mut cmd: CommandBuilder, cols: u16, rows: u16, sink: &Sink, erase: 
     let writer = pair.master.take_writer().map_err(|e| e.to_string())?;
 
     let s = sink.clone();
+    let drained = Arc::new(AtomicBool::new(false));
+    let eof = drained.clone();
     thread::spawn(move || {
         let mut buf = [0u8; 16 * 1024];
         while let Ok(n) = reader.read(&mut buf) {
@@ -1582,6 +1584,7 @@ fn spawn_pty(mut cmd: CommandBuilder, cols: u16, rows: u16, sink: &Sink, erase: 
             // se bloquea al escribir; ssh deja de vaciar la ventana del canal y el equipo se frena.
             s.pace();
         }
+        eof.store(true, Ordering::SeqCst);
     });
 
     // El fin del proceso se detecta con wait(): en Windows (ConPTY) el lector no recibe EOF.
@@ -1591,7 +1594,20 @@ fn spawn_pty(mut cmd: CommandBuilder, cols: u16, rows: u16, sink: &Sink, erase: 
         // Lo que quedó en la PTY se lee sin pausas, como antes, para que el aviso de cierre no se
         // adelante a la salida final (un lector en pausa no alcanzaría a drenarla en el plazo).
         s.flow.release();
-        thread::sleep(Duration::from_millis(150)); // deja drenar la salida pendiente
+        // Deja drenar la salida pendiente: hasta el EOF del lector (Unix) o, si no llega (ConPTY, o un
+        // hijo que mantiene la PTY abierta), hasta 150 ms sin datos nuevos. Con 150 ms fijos, un equipo
+        // cargado alcanzaba a cerrar antes de leer el final. Tope de 2 s por si la salida no para.
+        let start = Instant::now();
+        let (mut seen, mut quiet) = (lock(&s.flow.state).sent, Instant::now());
+        while !drained.load(Ordering::SeqCst) && start.elapsed() < Duration::from_secs(2) {
+            thread::sleep(Duration::from_millis(10));
+            let now = lock(&s.flow.state).sent;
+            if now != seen {
+                (seen, quiet) = (now, Instant::now());
+            } else if quiet.elapsed() >= Duration::from_millis(150) {
+                break;
+            }
+        }
         // "Sesión finalizada" y "Conexión cerrada por el host remoto" (Telnet) marcan un fin normal:
         // la interfaz no reconecta sola con ellos (src/lib/reconnect.ts). No cambiar el texto.
         let msg = match status {
@@ -2718,10 +2734,13 @@ mod tests {
         }
         stop.store(true, Ordering::SeqCst);
         ack.join().unwrap();
-        let data = probe.data.lock().unwrap().clone();
+        let raw = probe.data.lock().unwrap().clone();
+        assert_eq!(*probe.closed_at.lock().unwrap(), Some(raw.len()), "el aviso de fin se adelantó a datos");
+        // Con la cola de la PTY llena, el line discipline de macOS repite a veces el `\r` de ONLCR
+        // (`\r\r\n`); pasa también sin pausas, con el lector atrasado. No es pérdida: se normaliza.
+        let data = String::from_utf8(raw).unwrap().replace("\r\r\n", "\r\n");
         let want: String = (1..=600000).map(|i| format!("{i}\r\n")).collect();
-        assert_eq!(*probe.closed_at.lock().unwrap(), Some(data.len()), "el aviso de fin se adelantó a datos");
-        assert!(data == want.as_bytes(), "salida perdida o reordenada ({} de {} bytes)", data.len(), want.len());
+        assert!(data == want, "salida perdida o reordenada ({} de {} bytes)", data.len(), want.len());
         assert!(super::lock(&sink.flow.state).pauses > 0);
     }
 
