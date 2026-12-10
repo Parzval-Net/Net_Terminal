@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { alarmDown, alarmUp } from "./sound";
+import { store } from "./store";
 
 export interface MonitorTarget {
   id: string;
@@ -171,16 +172,45 @@ export function portState(row: { open: boolean; error: string | null }): PortSta
 /** Ventana para agrupar muestras de sondas que llegan casi juntas (un render por grupo). */
 const MONITOR_BATCH_MS = 50;
 
+export interface MonitorData {
+  samples: Record<string, Sample[]>;
+  status: Record<string, MonitorStatus>;
+}
+
+/**
+ * Muestras y estado de las sondas fuera de React (mismo patrón que el tamaño de las terminales en
+ * StatusBar): cada sondeo redibujaba App y todo lo que no está memorizado. Ahora solo se redibuja
+ * lo que se suscribe (Monitoreo y Diagnóstico, con `useMonitorData`); App solo mira el conteo de
+ * caídos, que cambia rara vez.
+ */
+const monitorData = store<MonitorData>({ samples: {}, status: {} });
+
+/** Muestras y estado actuales; redibuja al llegar muestras nuevas. */
+export const useMonitorData = () => useSyncExternalStore(monitorData.subscribe, monitorData.get);
+
+/** Sondas activas caídas. */
+export function countDown(status: Record<string, MonitorStatus>, targets: MonitorTarget[]): number {
+  return Object.entries(status).filter(([id, s]) => s.state === "down" && targets.some((t) => t.id === id && t.active)).length;
+}
+
 export function useMonitors(
   targets: MonitorTarget[],
   notify: (text: string, kind: "info" | "error") => void,
 ) {
-  const [samples, setSamples] = useState<Record<string, Sample[]>>({});
-  const [status, setStatus] = useState<Record<string, MonitorStatus>>({});
+  /** Aplica un cambio a las muestras (sin aviso si no cambió nada). */
+  const setSamples = (fn: (s: Record<string, Sample[]>) => Record<string, Sample[]>) => {
+    const cur = monitorData.get();
+    const next = fn(cur.samples);
+    if (next !== cur.samples) monitorData.set({ ...cur, samples: next });
+  };
+  const setStatus = (status: Record<string, MonitorStatus>) => {
+    const cur = monitorData.get();
+    if (cur.status !== status) monitorData.set({ ...cur, status });
+  };
   const targetsRef = useRef(targets);
   targetsRef.current = targets;
-  const statusRef = useRef(status);
-  statusRef.current = status;
+  /** Estado de trabajo: lo escribe solo este hook y se publica con `setStatus`. */
+  const statusRef = useRef(monitorData.get().status);
   const repeatTimers = useRef<Record<string, number>>({});
 
   const clearRepeat = (id: string) => {
@@ -265,16 +295,14 @@ export function useMonitors(
       const batch = queue;
       queue = [];
       if (!batch.length) return;
-      setSamples((all) => {
-        const out = { ...all };
-        for (const { id, ...sample } of batch) {
-          const list = out[id] ?? [];
-          out[id] = list.length >= MAX_SAMPLES ? [...list.slice(-MAX_SAMPLES + 1), sample] : [...list, sample];
-        }
-        return out;
-      });
+      const samples = { ...monitorData.get().samples };
+      for (const { id, ...sample } of batch) {
+        const list = samples[id] ?? [];
+        samples[id] = list.length >= MAX_SAMPLES ? [...list.slice(-MAX_SAMPLES + 1), sample] : [...list, sample];
+      }
       for (const { id, ...sample } of batch) onSample(id, sample);
-      setStatus(statusRef.current);
+      // Muestras y estado en un solo aviso a los suscriptores.
+      monitorData.set({ samples, status: statusRef.current });
     };
     const onSample = (id: string, sample: Sample) => {
       const t = targetsRef.current.find((x) => x.id === id);
@@ -321,10 +349,23 @@ export function useMonitors(
 
   const silence = useCallback((id: string) => clearRepeat(id), []);
 
-  const downCount = Object.entries(status).filter(
-    ([id, s]) => s.state === "down" && targets.some((t) => t.id === id && t.active),
-  ).length;
+  // Un número: App se redibuja solo cuando cambia el conteo de caídos, no con cada muestra.
+  const downCount = useSyncExternalStore(monitorData.subscribe, () => countDown(monitorData.get().status, targets));
 
-  // Mismo objeto mientras no lleguen muestras: las vistas memorizadas no se redibujan.
-  return useMemo(() => ({ samples, status, clear, silence, downCount }), [samples, status, clear, silence, downCount]);
+  // Mismo objeto mientras no cambie el conteo. `samples` y `status` se leen al momento (consultas de
+  // agentes IA); las vistas que los muestran se suscriben con `useMonitorData`.
+  return useMemo(
+    () => ({
+      get samples() {
+        return monitorData.get().samples;
+      },
+      get status() {
+        return monitorData.get().status;
+      },
+      clear,
+      silence,
+      downCount,
+    }),
+    [clear, silence, downCount],
+  );
 }

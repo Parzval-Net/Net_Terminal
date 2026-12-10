@@ -172,6 +172,82 @@ assert.equal(styleOf("cisco", "198.51.100.2    4 65002     120     118        0 
 expectPlain("cisco", "Vl10        1    100 P Active  local           192.0.2.3       192.0.2.1", "Active");
 console.log("highlight bgp: ok");
 
+// ---- Filtro previo por regla: el resultado es idéntico con y sin filtro ----
+{
+  const { requiredLiteral, highlightText } = await import("../../src/lib/highlight.ts");
+  const bare = (rules) => rules.map(({ need, fold, ...r }) => r);
+  // Corpus: las líneas de este archivo (casos reales por fabricante) más líneas al azar armadas con los
+  // trozos que miran las reglas, incluidos caracteres que cambian al pasar a minúsculas (İ, K de Kelvin).
+  const corpus = [...(await import("node:fs")).readFileSync(new URL(import.meta.url), "utf8").matchAll(/"((?:[^"\\]|\\.)*)"/g)].map((m) => m[1]);
+  const tokens = ["GigabitEthernet1/0/", "Gi", "Te1/1/1", "1", "0", "9", "/", ".", ":", "-", "%", "%%", "#", ">", "<", "[", "]", "(", ")", "!", "@", '"', "=", " ", "  ", "\t", "\r",
+    "up", "Up", "down", "DOWN", "Active", "Idle", "Connect", "no", "shutdown", "undo", "description", "level=", 'status="', "failed", "LOG_ERR", "LOG_WARN", "W", "C", "E", "_",
+    "192.0.2.1", "10.1.1.1/24", "fe80::1", "::", "00:1a:2b:3c:4d:5e", "aabb.ccdd.eeff", "error: ", "Error:", "syntax error", "set", "delete", "edit", "next", "config", "end",
+    "interface", "Vlan", "Vlanif", "lag", "ae", "xe-0/0/1", "irb", "port1", "wan1", "mgmt", "[edit", "[~HUAWEI]", "<HUAWEI>", "CRC", "input errors", "Total output drops: ",
+    "IFNET/3/PHY_UPDOWN", "%LINK-3-UPDOWN", "[Expert@gw:0]#", "gw:0>", "ACTIVE(!)", "commit complete", "a", "Z", "x", "İ", "K", "ſ", "ñ", "─"];
+  let seed = 12345;
+  const rnd = (n) => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) % n);
+  for (let k = 0; k < 20000; k++) {
+    let l = "";
+    for (let j = 1 + rnd(25); j > 0; j--) l += tokens[rnd(tokens.length)];
+    corpus.push(l);
+  }
+  let filtered = 0;
+  for (const sc of schemes) {
+    const rules = rulesFor(sc.id);
+    const plain = bare(rules);
+    filtered += rules.filter((r) => r.need !== undefined).length;
+    for (const line of corpus) assert.deepEqual(runs(line, rules), runs(line, plain), `${sc.id}: distinto con filtro en ${JSON.stringify(line)}`);
+    const text = corpus.slice(0, 3000).join("\r\n") + "\r\n";
+    assert.equal(highlightText(text, rules), highlightText(text, plain), `${sc.id}: texto resaltado distinto`);
+  }
+  assert.ok(filtered > 40, `reglas con filtro: ${filtered}`);
+
+  // Derivación para reglas del usuario: casos conocidos.
+  for (const [p, i, want] of [
+    ["\\bdown\\b", true, "down"], ["DOWN", true, "down"], ["ab?c", false, "a"], ["ab*", false, "a"], ["a{2}", false, ""], ["a|b", false, null], ["x\\|y", false, null],
+    ["^\\[edit[^\\]]*\\]", false, "[edit"], ['level="?x', false, "level="], ["foo\\.+", false, "foo"], ["foo\\.bar", false, "foo.bar"], ["(?<=x)y", false, null],
+    ["\\d+ CRC", false, null], ["ñandú", true, null], ["ñandú", false, "ñandú"], ["shutdown(?<=^\\s*shutdown)\\b", false, "shutdown"], ["\\x41B", false, null], ["^", false, null],
+  ]) assert.equal(requiredLiteral(p, i) || null, want || null, `requiredLiteral(${p}, ${i})`);
+
+  // Propiedad: si la expresión coincide, el literal derivado está en la línea (nunca un falso negativo).
+  const pieces = ["a", "A", "b", "B", "x", "ab", "Ab", "\\.", "\\-", "\\|", ".", "?", "*", "+", "{0,2}", "{2}", "[ab]", "\\d", "\\b", "^", "$", "(?:ab)?", "(c|d)", "(?=a)", " ", "ı", "İ", "K", "k", "K", "ſ", "s"];
+  const chars = "aAbBxXyY.-|cd0123 kKsSıİKſ";
+  let derived = 0;
+  for (let t = 0; t < 4000; t++) {
+    let p = "";
+    for (let j = 1 + rnd(5); j > 0; j--) p += pieces[rnd(pieces.length)];
+    const ic = rnd(2) === 1;
+    let re;
+    try {
+      re = new RegExp(p, ic ? "gmi" : "gm");
+    } catch {
+      continue;
+    }
+    const lit = requiredLiteral(p, ic);
+    if (!lit) continue;
+    derived++;
+    for (let k = 0; k < 60; k++) {
+      let line = "";
+      for (let j = rnd(14); j > 0; j--) line += chars[rnd(chars.length)];
+      re.lastIndex = 0;
+      if (re.test(line)) assert.ok((ic ? line.toLowerCase() : line).includes(lit), `/${p}/${ic ? "i" : ""} coincide en ${JSON.stringify(line)} sin "${lit}"`);
+    }
+  }
+  assert.ok(derived > 500, `patrones con literal derivado: ${derived}`);
+
+  // Reglas del usuario con filtro: mismo resultado que sin él.
+  const user = compile([
+    { id: "u1", name: "u1", pattern: "\\bOSPF-5-ADJCHG\\b.*", style: { color: "cyan" } },
+    { id: "u2", name: "u2", pattern: "down", ignoreCase: true, style: { color: "red" } },
+    { id: "u3", name: "u3", pattern: "(up|down)", style: { color: "green" } },
+  ]);
+  assert.equal(user[0].need, "OSPF-5-ADJCHG");
+  assert.equal(user[1].need, "down");
+  assert.equal(user[2].need, undefined);
+  for (const line of corpus.slice(0, 5000)) assert.deepEqual(runs(line, user), runs(line, bare(user)));
+  console.log("highlight filtro previo: ok");
+}
+
 // ---- Reglas propias repetidas: no se agregan ni sobreviven al cargar los ajustes ----
 {
   const { uniqueRules, ruleIdentity } = await import("../../src/lib/highlight.ts");

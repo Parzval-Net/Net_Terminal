@@ -319,6 +319,92 @@ impl Drop for OutboxHandle {
     }
 }
 
+/// Control de flujo hacia la interfaz (guía «Flow Control» de xterm.js, variante con confirmaciones):
+/// xterm procesa entre 5 y 35 MB/s y descarta lo que pasa de 50 MB en cola; una fuente más rápida
+/// (`cat` de un archivo grande, `show tech`, un log en vivo) llenaba la memoria del webview y
+/// dejaba un Ctrl+C esperando detrás de segundos de salida. La interfaz confirma (`ack_data`) los
+/// bytes que xterm ya procesó, en lotes de 256 KB; con más de `FLOW_HIGH` sin confirmar el hilo
+/// lector deja de leer la fuente hasta bajar de `FLOW_LOW`. Lo que no se lee queda en el búfer de
+/// la PTY, en la ventana TCP o en la del canal SSH, y la fuente se frena sola: no se pierde nada.
+///
+/// El log, el espejo (scripts, MCP), las alertas y el autocompletado reciben cada fragmento en
+/// `Sink::push`, antes de la pausa: van en orden y al ritmo de la fuente, y una pestaña en segundo
+/// plano no los trunca (solo los demora mientras la interfaz no procesa). Serial no se pausa: sin
+/// control de flujo de extremo a extremo los bytes que no se leen se pierden en el puerto.
+const FLOW_HIGH: u64 = 2 * 1024 * 1024;
+const FLOW_LOW: u64 = 512 * 1024;
+/// Plazo de seguridad: en pausa y sin ninguna confirmación nueva durante este tiempo (interfaz
+/// recargada, canal huérfano, confirmación perdida) se da todo por confirmado y se sigue leyendo.
+/// Nunca queda detenida para siempre: en el peor caso vuelve a encolar `FLOW_HIGH` por plazo.
+const FLOW_STALL: Duration = Duration::from_secs(3);
+
+#[derive(Default)]
+struct FlowState {
+    /// Bytes entregados a la interfaz (los mismos que recibe el canal) y bytes confirmados.
+    sent: u64,
+    acked: u64,
+    /// La conexión se cierra o el proceso terminó: no se vuelve a pausar.
+    released: bool,
+    /// Pausas, y las que terminaron por el plazo de seguridad (para pruebas y diagnóstico).
+    pauses: u64,
+    stalls: u64,
+}
+
+pub(crate) struct Flow {
+    state: Mutex<FlowState>,
+    cv: Condvar,
+    high: u64,
+    low: u64,
+    stall: Duration,
+}
+
+impl Flow {
+    fn new(high: u64, low: u64, stall: Duration) -> Self {
+        Flow { state: Mutex::default(), cv: Condvar::new(), high, low, stall }
+    }
+
+    fn sent(&self, n: usize) {
+        lock(&self.state).sent += n as u64;
+    }
+
+    /// Bytes procesados por la interfaz. Nunca pasa de lo enviado (una confirmación tardía tras el
+    /// plazo de seguridad no da crédito de más).
+    fn ack(&self, n: u64) {
+        let mut st = lock(&self.state);
+        st.acked = st.acked.saturating_add(n).min(st.sent);
+        drop(st);
+        self.cv.notify_all();
+    }
+
+    /// Deja de pausar para siempre (cierre de la conexión o fin del proceso) y despierta al lector.
+    fn release(&self) {
+        lock(&self.state).released = true;
+        self.cv.notify_all();
+    }
+
+    /// Lo llama el hilo lector entre lecturas: vuelve de inmediato salvo que haya más de `high` sin
+    /// confirmar; entonces espera a bajar de `low`, al cierre o al plazo de seguridad.
+    fn pace(&self) {
+        let mut st = lock(&self.state);
+        if st.released || st.sent - st.acked <= self.high {
+            return;
+        }
+        st.pauses += 1;
+        let (mut last, mut since) = (st.acked, Instant::now());
+        while !st.released && st.sent - st.acked > self.low {
+            let Some(left) = self.stall.checked_sub(since.elapsed()).filter(|d| !d.is_zero()) else {
+                st.acked = st.sent;
+                st.stalls += 1;
+                break;
+            };
+            st = self.cv.wait_timeout(st, left).unwrap_or_else(|e| e.into_inner()).0;
+            if st.acked != last {
+                (last, since) = (st.acked, Instant::now());
+            }
+        }
+    }
+}
+
 /// Lock que no propaga el envenenamiento: un pánico en otro hilo no debe tumbar la salida.
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
@@ -331,15 +417,21 @@ pub struct Sink {
     exited: Arc<AtomicBool>,
     log: Arc<Mutex<Option<LogWriter>>>,
     mirror: Arc<Mutex<Mirror>>,
+    flow: Arc<Flow>,
 }
 
 impl Sink {
     fn new(data: Channel<InvokeResponseBody>) -> Self {
+        Self::with_flow(data, Flow::new(FLOW_HIGH, FLOW_LOW, FLOW_STALL))
+    }
+
+    fn with_flow(data: Channel<InvokeResponseBody>, flow: Flow) -> Self {
         Sink {
             out: Outbox::start(data),
             exited: Arc::new(AtomicBool::new(false)),
             log: Arc::new(Mutex::new(None)),
             mirror: Arc::new(Mutex::new(Mirror::default())),
+            flow: Arc::new(flow),
         }
     }
 
@@ -352,11 +444,19 @@ impl Sink {
         }
         // El espejo se actualiza al instante: scripts y MCP no esperan la agrupación.
         lock(&self.mirror).push(bytes);
+        // Se cuenta antes de encolar: una confirmación nunca llega antes que su cuenta.
+        self.flow.sent(bytes.len());
         self.out.0.push(bytes);
+    }
+
+    /// Pausa del hilo lector (PTY y Telnet) mientras la interfaz va atrasada: ver `Flow`.
+    fn pace(&self) {
+        self.flow.pace();
     }
 
     /// Notifica el cierre una sola vez, venga de donde venga, detrás de los últimos datos.
     pub fn close(&self, reason: impl Into<String>) {
+        self.flow.release();
         if !self.exited.swap(true, Ordering::SeqCst) {
             self.out.0.finish(&reason.into());
         }
@@ -788,6 +888,15 @@ impl ConnectionManager {
             .map_err(|_| "La conexión se cerró".to_string())
     }
 
+    /// La interfaz ya procesó `bytes` de la salida de la conexión (ver `Flow`). Una conexión que ya
+    /// no existe (reconexión, cierre) se ignora.
+    pub fn ack(&self, id: &str, bytes: u64) {
+        let flow = lock(&self.conns).get(id).map(|c| c.sink.flow.clone());
+        if let Some(flow) = flow {
+            flow.ack(bytes);
+        }
+    }
+
     pub fn resize(&self, id: &str, cols: u16, rows: u16) -> Result<(), String> {
         let mut map = lock(&self.conns);
         let Some(conn) = map.get_mut(id) else {
@@ -949,6 +1058,8 @@ impl ConnectionManager {
         };
         // Marcado como cerrado para que los hilos no notifiquen un cierre "inesperado".
         conn.sink.exited.store(true, Ordering::SeqCst);
+        // Un lector en pausa despierta y sigue hasta el fin del transporte (no queda colgado).
+        conn.sink.flow.release();
         match conn.transport {
             Transport::Pty { mut killer, .. } => {
                 let _ = killer.kill();
@@ -1460,6 +1571,8 @@ fn spawn_pty(mut cmd: CommandBuilder, cols: u16, rows: u16, sink: &Sink, erase: 
     let writer = pair.master.take_writer().map_err(|e| e.to_string())?;
 
     let s = sink.clone();
+    let drained = Arc::new(AtomicBool::new(false));
+    let eof = drained.clone();
     thread::spawn(move || {
         let mut buf = [0u8; 16 * 1024];
         while let Ok(n) = reader.read(&mut buf) {
@@ -1467,14 +1580,34 @@ fn spawn_pty(mut cmd: CommandBuilder, cols: u16, rows: u16, sink: &Sink, erase: 
                 break;
             }
             s.push(&buf[..n]);
+            // Con la interfaz atrasada se deja de leer: la PTY se llena y el proceso (ssh, la shell)
+            // se bloquea al escribir; ssh deja de vaciar la ventana del canal y el equipo se frena.
+            s.pace();
         }
+        eof.store(true, Ordering::SeqCst);
     });
 
     // El fin del proceso se detecta con wait(): en Windows (ConPTY) el lector no recibe EOF.
     let s = sink.clone();
     thread::spawn(move || {
         let status = child.wait();
-        thread::sleep(Duration::from_millis(150)); // deja drenar la salida pendiente
+        // Lo que quedó en la PTY se lee sin pausas, como antes, para que el aviso de cierre no se
+        // adelante a la salida final (un lector en pausa no alcanzaría a drenarla en el plazo).
+        s.flow.release();
+        // Deja drenar la salida pendiente: hasta el EOF del lector (Unix) o, si no llega (ConPTY, o un
+        // hijo que mantiene la PTY abierta), hasta 150 ms sin datos nuevos. Con 150 ms fijos, un equipo
+        // cargado alcanzaba a cerrar antes de leer el final. Tope de 2 s por si la salida no para.
+        let start = Instant::now();
+        let (mut seen, mut quiet) = (lock(&s.flow.state).sent, Instant::now());
+        while !drained.load(Ordering::SeqCst) && start.elapsed() < Duration::from_secs(2) {
+            thread::sleep(Duration::from_millis(10));
+            let now = lock(&s.flow.state).sent;
+            if now != seen {
+                (seen, quiet) = (now, Instant::now());
+            } else if quiet.elapsed() >= Duration::from_millis(150) {
+                break;
+            }
+        }
         // "Sesión finalizada" y "Conexión cerrada por el host remoto" (Telnet) marcan un fin normal:
         // la interfaz no reconecta sola con ellos (src/lib/reconnect.ts). No cambiar el texto.
         let msg = match status {
@@ -1536,13 +1669,19 @@ fn open_telnet(s: &Session, cols: u16, rows: u16, sink: &Sink, raw: bool) -> Res
                     s.close("Conexión cerrada por el host remoto");
                     break;
                 }
-                Ok(n) if raw => s.push(&buf[..n]),
+                Ok(n) if raw => {
+                    s.push(&buf[..n]);
+                    // TCP tiene control de flujo de extremo a extremo: sin leer, la ventana se
+                    // cierra y el equipo deja de enviar (ver `Flow`).
+                    s.pace();
+                }
                 Ok(n) => {
                     let (data, reply) = parser.feed(&buf[..n], &sh);
                     if !reply.is_empty() {
                         let _ = replier.write_all(&reply);
                     }
                     s.push(&data);
+                    s.pace();
                 }
                 Err(e) => {
                     s.close(format!("Conexión perdida: {e}"));
@@ -1611,6 +1750,10 @@ fn open_serial(s: &Session, sink: &Sink) -> Result<Transport, String> {
         let mut buf = [0u8; 4096];
         while !st.load(Ordering::SeqCst) {
             match reader.read(&mut buf) {
+                // Sin `pace()` a propósito: una consola serial no tiene control de flujo de extremo a
+                // extremo garantizado (sin RTS/CTS ni XON/XOFF, o sin que el equipo los respete) y
+                // los bytes que no se leen a tiempo se pierden en el puerto. A 115200 baudios son
+                // ~11 KB/s, muy por debajo de lo que procesa la interfaz.
                 Ok(n) => sk.push(&buf[..n]),
                 Err(e) if e.kind() == std::io::ErrorKind::TimedOut => {}
                 Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
@@ -2395,6 +2538,267 @@ mod tests {
         assert!(out.upgrade().is_none(), "el hilo de envío no terminó");
         let got: Vec<u8> = log.lock().unwrap().iter().flat_map(|(_, d)| d.clone().unwrap()).collect();
         assert_eq!(got, b"abc");
+    }
+
+    // ---------- Control de flujo ----------
+
+    /// Canal de prueba para el control de flujo: junta los bytes recibidos y anota en qué punto de
+    /// los datos llegó el aviso de cierre (debe ser el final).
+    struct FlowProbe {
+        data: std::sync::Arc<std::sync::Mutex<Vec<u8>>>,
+        closed_at: std::sync::Arc<std::sync::Mutex<Option<usize>>>,
+    }
+
+    fn flow_sink(high: u64, low: u64, stall: std::time::Duration) -> (super::Sink, FlowProbe) {
+        use std::sync::{Arc, Mutex};
+        use tauri::ipc::{Channel, InvokeResponseBody};
+        let data: Arc<Mutex<Vec<u8>>> = Arc::default();
+        let closed_at: Arc<Mutex<Option<usize>>> = Arc::default();
+        let (d, c) = (data.clone(), closed_at.clone());
+        let ch = Channel::new(move |b| {
+            match b {
+                InvokeResponseBody::Raw(v) => d.lock().unwrap().extend_from_slice(&v),
+                InvokeResponseBody::Json(_) => *c.lock().unwrap() = Some(d.lock().unwrap().len()),
+            }
+            Ok(())
+        });
+        (super::Sink::with_flow(ch, super::Flow::new(high, low, stall)), FlowProbe { data, closed_at })
+    }
+
+    /// Interfaz simulada: confirma lo recibido, a lo más `per_tick` bytes por milisegundo y solo con
+    /// `gate` abierto (cerrado = pestaña que no procesa). Termina al soltar `stop`.
+    fn acker(
+        flow: std::sync::Arc<super::Flow>,
+        data: std::sync::Arc<std::sync::Mutex<Vec<u8>>>,
+        per_tick: usize,
+        gate: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    ) -> std::thread::JoinHandle<()> {
+        use std::sync::atomic::Ordering;
+        std::thread::spawn(move || {
+            let mut acked = 0usize;
+            while !stop.load(Ordering::SeqCst) {
+                if gate.load(Ordering::SeqCst) {
+                    let got = data.lock().unwrap().len();
+                    let n = (got - acked).min(per_tick);
+                    if n > 0 {
+                        flow.ack(n as u64);
+                        acked += n;
+                    }
+                }
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+        })
+    }
+
+    fn unacked(sink: &super::Sink) -> u64 {
+        let st = super::lock(&sink.flow.state);
+        st.sent - st.acked
+    }
+
+    /// Fuente simulada más rápida que la interfaz: se pausa al pasar la marca alta, se reanuda bajo la
+    /// baja y todo llega completo y en orden.
+    #[test]
+    fn flow_pauses_and_resumes_without_loss_or_reorder() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::Arc;
+        let (high, chunk) = (64 * 1024u64, 4096usize);
+        let (sink, probe) = flow_sink(high, 16 * 1024, std::time::Duration::from_secs(30));
+        let (gate, stop) = (Arc::new(AtomicBool::new(true)), Arc::new(AtomicBool::new(false)));
+        let ack = acker(sink.flow.clone(), probe.data.clone(), 8 * 1024, gate, stop.clone());
+        let payload: Vec<u8> = (0..1_000_000u32).flat_map(|i| i.to_le_bytes()).collect();
+        for part in payload.chunks(chunk) {
+            assert!(unacked(&sink) <= high, "se leyó con más de la marca alta sin confirmar");
+            sink.push(part);
+            sink.pace();
+        }
+        let t = std::time::Instant::now();
+        while probe.data.lock().unwrap().len() < payload.len() && t.elapsed() < std::time::Duration::from_secs(10) {
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        stop.store(true, Ordering::SeqCst);
+        ack.join().unwrap();
+        assert!(*probe.data.lock().unwrap() == payload, "datos perdidos o reordenados");
+        let st = super::lock(&sink.flow.state);
+        assert!(st.pauses > 10, "la fuente debía pausarse ({} pausas)", st.pauses);
+        assert_eq!(st.stalls, 0, "no debía hacer falta el plazo de seguridad");
+    }
+
+    /// Sin confirmaciones (interfaz recargada, confirmación perdida) la lectura se reanuda sola al
+    /// vencer el plazo de seguridad; una confirmación tardía no da crédito de más, y mientras las
+    /// confirmaciones avanzan el plazo no vence.
+    #[test]
+    fn flow_stall_timeout_resumes_reading() {
+        let (sink, _probe) = flow_sink(64 * 1024, 16 * 1024, std::time::Duration::from_millis(150));
+        sink.push(&vec![b'x'; 100 * 1024]);
+        let t = std::time::Instant::now();
+        sink.pace();
+        let waited = t.elapsed();
+        assert!(waited >= std::time::Duration::from_millis(140), "volvió antes del plazo ({waited:?})");
+        assert!(waited < std::time::Duration::from_secs(3), "no se reanudó ({waited:?})");
+        assert_eq!(unacked(&sink), 0);
+        assert_eq!(super::lock(&sink.flow.state).stalls, 1);
+        sink.flow.ack(100 * 1024);
+        assert_eq!(unacked(&sink), 0, "una confirmación tardía no da crédito de más");
+        sink.push(&vec![b'y'; 100 * 1024]);
+        let flow = sink.flow.clone();
+        let feeder = std::thread::spawn(move || {
+            for _ in 0..9 {
+                std::thread::sleep(std::time::Duration::from_millis(60));
+                flow.ack(10 * 1024);
+            }
+        });
+        let t = std::time::Instant::now();
+        sink.pace();
+        assert!(t.elapsed() >= std::time::Duration::from_millis(500), "el plazo no se renovó con cada confirmación");
+        assert_eq!(super::lock(&sink.flow.state).stalls, 1, "con confirmaciones no vence el plazo");
+        feeder.join().unwrap();
+    }
+
+    /// Cerrar la conexión (o terminar el proceso) con la lectura en pausa despierta al lector.
+    #[test]
+    fn flow_close_wakes_a_paused_reader() {
+        let (sink, _probe) = flow_sink(64 * 1024, 16 * 1024, std::time::Duration::from_secs(60));
+        sink.push(&vec![b'x'; 100 * 1024]);
+        let s = sink.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            s.pace();
+            tx.send(()).unwrap();
+        });
+        assert!(rx.recv_timeout(std::time::Duration::from_millis(100)).is_err(), "debía estar en pausa");
+        sink.close("Sesión finalizada");
+        rx.recv_timeout(std::time::Duration::from_secs(2)).expect("el lector siguió en pausa tras el cierre");
+        // Ya cerrada, no vuelve a pausar.
+        sink.push(&vec![b'x'; 200 * 1024]);
+        let t = std::time::Instant::now();
+        sink.pace();
+        assert!(t.elapsed() < std::time::Duration::from_millis(50));
+    }
+
+    /// Cierre desde la interfaz (`disconnect`) con el lector de una PTY real en pausa: no queda colgado.
+    #[cfg(unix)]
+    #[test]
+    fn flow_disconnect_releases_a_paused_pty() {
+        let mgr = super::ConnectionManager::default();
+        let (sink, probe) = flow_sink(64 * 1024, 16 * 1024, std::time::Duration::from_secs(60));
+        let mut cmd = portable_pty::CommandBuilder::new("sh");
+        cmd.args(["-c", "yes 0123456789"]);
+        let transport = super::spawn_pty(cmd, 80, 24, &sink, None).unwrap();
+        let t = std::time::Instant::now();
+        while super::lock(&sink.flow.state).pauses == 0 {
+            assert!(t.elapsed() < std::time::Duration::from_secs(5), "no llegó a pausar");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let (tx, _rx) = std::sync::mpsc::channel();
+        super::lock(&mgr.conns).insert(
+            "c#1".into(),
+            super::Connection { input: tx, transport, sink: sink.clone(), name: "s".into(), session: serde_json::from_value(serde_json::json!({ "name": "s", "type": "local" })).unwrap() },
+        );
+        mgr.disconnect("c#1");
+        assert!(super::lock(&sink.flow.state).released);
+        let held = probe.data.lock().unwrap().len();
+        assert!(held as u64 <= 64 * 1024 + 16 * 1024 + 16 * 1024, "se leyó de más en pausa ({held})");
+    }
+
+    /// PTY real: un proceso que escribe más rápido de lo que se confirma queda bloqueado (la PTY se
+    /// llena) sin perder nada; al confirmar sigue, y el aviso de fin llega después de todos los datos.
+    #[cfg(unix)]
+    #[test]
+    fn flow_pauses_a_real_pty_and_keeps_everything() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::Arc;
+        let high = 256 * 1024u64;
+        let (sink, probe) = flow_sink(high, 64 * 1024, std::time::Duration::from_secs(30));
+        let (gate, stop) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
+        let ack = acker(sink.flow.clone(), probe.data.clone(), 256 * 1024, gate.clone(), stop.clone());
+        let mut cmd = portable_pty::CommandBuilder::new("seq");
+        cmd.args(["1", "600000"]);
+        let _t = super::spawn_pty(cmd, 80, 24, &sink, None).unwrap();
+        // Sin confirmar: la lectura se detiene cerca de la marca alta y el proceso queda esperando.
+        let t = std::time::Instant::now();
+        while (probe.data.lock().unwrap().len() as u64) < high {
+            assert!(t.elapsed() < std::time::Duration::from_secs(5), "no llegó a la marca alta");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let held = probe.data.lock().unwrap().len();
+        assert!((held as u64) <= high + 16 * 1024, "se leyó de más sin confirmar ({held})");
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        assert_eq!(probe.data.lock().unwrap().len(), held, "siguió leyendo en pausa");
+        gate.store(true, Ordering::SeqCst);
+        let t = std::time::Instant::now();
+        while probe.closed_at.lock().unwrap().is_none() {
+            assert!(t.elapsed() < std::time::Duration::from_secs(20), "sin aviso de fin");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        stop.store(true, Ordering::SeqCst);
+        ack.join().unwrap();
+        let raw = probe.data.lock().unwrap().clone();
+        assert_eq!(*probe.closed_at.lock().unwrap(), Some(raw.len()), "el aviso de fin se adelantó a datos");
+        // Con la cola de la PTY llena, el line discipline de macOS repite a veces el `\r` de ONLCR
+        // (`\r\r\n`); pasa también sin pausas, con el lector atrasado. No es pérdida: se normaliza.
+        let data = String::from_utf8(raw).unwrap().replace("\r\r\n", "\r\n");
+        let want: String = (1..=600000).map(|i| format!("{i}\r\n")).collect();
+        assert!(data == want, "salida perdida o reordenada ({} de {} bytes)", data.len(), want.len());
+        assert!(super::lock(&sink.flow.state).pauses > 0);
+    }
+
+    /// Telnet y TCP crudo: sin confirmaciones el equipo queda detenido en `write` (la ventana TCP se
+    /// cierra) en vez de que la salida se acumule; al confirmar todo llega completo y en orden.
+    #[test]
+    fn flow_stops_a_telnet_sender_without_loss() {
+        use std::io::Write;
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+        use std::sync::Arc;
+        for raw in [true, false] {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = listener.local_addr().unwrap().port();
+            // 48 MB: más que los búferes de socket de loopback (con autoajuste) de ambos lados.
+            let total = 48usize << 20;
+            let payload: Arc<Vec<u8>> = Arc::new((0..total).map(|i| b'a' + (i % 26) as u8).collect());
+            let (p, written) = (payload.clone(), Arc::new(AtomicUsize::new(0)));
+            let w = written.clone();
+            let server = std::thread::spawn(move || {
+                let (mut s, _) = listener.accept().unwrap();
+                for part in p.chunks(64 * 1024) {
+                    s.write_all(part).unwrap();
+                    w.fetch_add(part.len(), Ordering::SeqCst);
+                }
+            });
+            let session: crate::models::Session = serde_json::from_value(serde_json::json!({
+                "name": "t", "type": if raw { "raw" } else { "telnet" }, "host": "127.0.0.1", "port": port
+            }))
+            .unwrap();
+            let high = 1024 * 1024u64;
+            let (sink, probe) = flow_sink(high, 256 * 1024, std::time::Duration::from_secs(30));
+            let (gate, stop) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
+            let ack = acker(sink.flow.clone(), probe.data.clone(), 1 << 20, gate.clone(), stop.clone());
+            let _t = super::open_telnet(&session, 80, 24, &sink, raw).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            let held = probe.data.lock().unwrap().len() as u64;
+            assert!(held <= high + 16 * 1024, "se leyó de más sin confirmar ({held})");
+            assert!(written.load(Ordering::SeqCst) < total, "el equipo no se frenó");
+            gate.store(true, Ordering::SeqCst);
+            server.join().unwrap();
+            let t = std::time::Instant::now();
+            while probe.closed_at.lock().unwrap().is_none() {
+                assert!(t.elapsed() < std::time::Duration::from_secs(30), "sin aviso de cierre");
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            stop.store(true, Ordering::SeqCst);
+            ack.join().unwrap();
+            let data = probe.data.lock().unwrap();
+            assert_eq!(*probe.closed_at.lock().unwrap(), Some(data.len()));
+            assert!(*data == *payload, "datos perdidos o reordenados (raw = {raw})");
+        }
+    }
+
+    /// Una confirmación de una conexión que ya no existe (reconexión, cierre) se ignora.
+    #[test]
+    fn ack_for_unknown_connection_is_ignored() {
+        let mgr = super::ConnectionManager::default();
+        mgr.ack("no-existe#1", 1 << 20);
     }
 
     #[test]

@@ -128,4 +128,13 @@ assert.equal(M.portState({ open: false, error: "Operation timed out (os error 60
 assert.equal(M.portState({ open: false, error: "DNS: failed to lookup address information" }), "error");
 assert.equal(M.portState({ open: false, error: "Network is unreachable (os error 101)" }), "error");
 
+// Conteo de caídos (lo único que mira App): solo sondas activas que existen.
+{
+  const st = (state) => ({ state, since: 0, failStreak: 0, downCount: 0 });
+  const t = (id, active) => ({ id, name: id, kind: "icmp", host: "192.0.2.1", intervalMs: 1000, timeoutMs: 1000, threshold: 3, sound: false, repeatSec: 0, active });
+  const status = { a: st("down"), b: st("down"), c: st("up"), gone: st("down") };
+  assert.equal(M.countDown(status, [t("a", true), t("b", false), t("c", true)]), 1);
+  assert.equal(M.countDown({}, [t("a", true)]), 0);
+}
+
 console.log("monitors: ok");

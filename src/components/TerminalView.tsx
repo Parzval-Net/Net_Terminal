@@ -14,6 +14,7 @@ import { fontStack } from "../lib/theme";
 import { Settings, logOptions } from "../lib/settings";
 import { setLogging } from "../lib/api";
 import { writeConn } from "../lib/connWrite";
+import { ackBatcher } from "../lib/outputAck";
 import { type NoRetry, hostKeyMessage, lastExit, noRetryReason } from "../lib/reconnect";
 import { alertHighlights } from "../lib/alerts";
 import { StreamHighlighter, compile, effectiveRules } from "../lib/highlight";
@@ -354,8 +355,9 @@ export const TerminalView = memo(function TerminalView({ id, session, active, vi
 
     // Resaltado: se decodifica UTF-8 en streaming y se colorea por líneas. En pantallas
     // completas (vim, top, less) no se toca nada.
+    // `done` confirma al backend los bytes ya procesados por xterm (control de flujo, ver lib/outputAck).
     const hl = new StreamHighlighter(
-      (text) => term.write(text),
+      (text, done) => term.write(text, done),
       () => compiledRef.current,
       () => term.buffer.active.type === "alternate",
     );
@@ -519,10 +521,13 @@ export const TerminalView = memo(function TerminalView({ id, session, active, vi
       // Datos en binario; el cierre llega por el mismo canal como texto, detrás de los
       // últimos datos (el canal entrega en orden aunque los bloques grandes viajen por fetch).
       const onData = new Channel<ArrayBuffer | string>();
+      // Bytes de esta conexión ya procesados por xterm: el backend pausa la lectura con más de 2 MB sin confirmar.
+      const acks = ackBatcher((bytes) => void invoke("ack_data", { id: connId, bytes }).catch(() => {}));
       onData.onmessage = (buf) => {
         if (connIdRef.current !== connId) return;
         if (typeof buf === "string") return onExit(buf);
         lastDataAt = Date.now();
+        const size = buf.byteLength;
         const text = decoder.decode(new Uint8Array(buf), { stream: true });
         tail = (tail + text).slice(-400);
         if (!established) {
@@ -530,7 +535,7 @@ export const TerminalView = memo(function TerminalView({ id, session, active, vi
           if (PROMPT.test(t) && !CREDENTIALS.test(t)) established = true;
         }
         if (tracking()) tracker.output(text, cleanTail);
-        hl.push(text);
+        hl.push(text, () => acks.add(size));
         // Solo cuenta como salida nueva el texto visible: keepalives, movimientos de cursor o un prompt
         // que se redibuja no marcan la pestaña.
         if (!activeRef.current && !notifiedRef.current && hasVisibleText(text)) {

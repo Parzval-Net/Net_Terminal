@@ -8,7 +8,7 @@ import type { Session } from "../../types";
 import { ModuleId, Settings, SpeedResult } from "../../lib/settings";
 import type { TopoSnapshot, TopoSources, Topology } from "../../lib/topology";
 import type { SnmpProfile } from "../../lib/snmp";
-import { MonitorStatus, MonitorTarget, Sample } from "../../lib/monitors";
+import { MonitorTarget, useMonitorData } from "../../lib/monitors";
 import { MonitorTool } from "./MonitorTool";
 import { DiagTool } from "./DiagTool";
 import { SubnetTool } from "./SubnetTool";
@@ -76,8 +76,6 @@ interface Props {
   settings: Settings;
   update: (p: Partial<Settings> | ((s: Settings) => Partial<Settings>)) => void;
   monitors: {
-    samples: Record<string, Sample[]>;
-    status: Record<string, MonitorStatus>;
     clear: (id: string) => void;
     silence: (id: string) => void;
   };
@@ -165,6 +163,8 @@ export const ToolsView = memo(function ToolsView({ active, onBack, onClose, sett
 
   // Acciones estables para los módulos (update ya lo es).
   const onMonitors = useCallback((m: MonitorTarget[]) => update({ monitors: m }), [update]);
+  // Muestras de las sondas: suscripción propia (App ya no se redibuja con cada una).
+  const { samples, status } = useMonitorData();
   const onSpeedResult = useCallback((r: SpeedResult) => update((s) => ({ speedHistory: [r, ...s.speedHistory].slice(0, 20) })), [update]);
   const onSpeedHistory = useCallback((speedHistory: SpeedResult[]) => update({ speedHistory }), [update]);
   const onEnableAutoLog = useCallback(() => update({ autoLog: true }), [update]);
@@ -178,16 +178,16 @@ export const ToolsView = memo(function ToolsView({ active, onBack, onClose, sett
     () => (
       <MonitorTool
         targets={settings.monitors}
-        samples={monitors.samples}
-        status={monitors.status}
+        samples={samples}
+        status={status}
         onChange={onMonitors}
         onClear={monitors.clear}
         onSilence={monitors.silence}
       />
     ),
-    [settings.monitors, monitors.samples, monitors.status, monitors.clear, monitors.silence, onMonitors],
+    [settings.monitors, samples, status, monitors.clear, monitors.silence, onMonitors],
   );
-  const diagEl = useMemo(() => <DiagTool samples={monitors.samples} />, [monitors.samples]);
+  const diagEl = useMemo(() => <DiagTool samples={samples} />, [samples]);
   const topologyEl = useMemo(
     () => (
       <TopologyTool
