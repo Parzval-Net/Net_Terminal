@@ -14,7 +14,7 @@ import { fontStack } from "../lib/theme";
 import { Settings, logOptions } from "../lib/settings";
 import { setLogging } from "../lib/api";
 import { writeConn } from "../lib/connWrite";
-import { type NoRetry, hostKeyMessage, lastSent, noRetryReason } from "../lib/reconnect";
+import { type NoRetry, hostKeyMessage, lastExit, noRetryReason } from "../lib/reconnect";
 import { alertHighlights } from "../lib/alerts";
 import { StreamHighlighter, compile, effectiveRules } from "../lib/highlight";
 import { backspaceMode, backspaceSeq, translateBackspace } from "../lib/backspace";
@@ -572,7 +572,7 @@ export const TerminalView = memo(function TerminalView({ id, session, active, vi
           notifyScpExit(sessionRef.current.id, reason);
           // Transferencia SCP: no se repite con Enter para no sobrescribir por accidente.
           term.write(`\r\n${dim(`── ${reason}. Transferencia terminada: puedes cerrar esta pestaña ──`)}\r\n`);
-        } else if (!manualClose && (stop = noRetryReason(reason, t, lastSent(connId))) && (stop === "hostkey" || sessionRef.current.auto_reconnect)) {
+        } else if (!manualClose && (stop = noRetryReason(reason, t, lastExit(connId))) && (stop === "hostkey" || sessionRef.current.auto_reconnect)) {
           // Llave del equipo cambiada (ssh rechaza en cada intento), fin normal o `exit` deliberado: no se reconecta solo.
           const why =
             stop === "hostkey"
