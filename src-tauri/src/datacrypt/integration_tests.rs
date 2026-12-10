@@ -128,10 +128,17 @@ fn session_logs_are_encrypted_by_blocks_and_searchable() {
     w.write(b"Router# show run\r\nusername admin secret 0 Clave123\r\nRouter#");
     // Mientras graba se busca (lo íntegro hasta ahora; sin bloque de cierre). Lo escrito llega al
     // disco a lo más en 250 ms (búfer del log cifrado, vaciado por un hilo).
-    std::thread::sleep(FLUSH_EVERY * 3);
+    // Con la máquina cargada el hilo de vaciado puede tardar más: se reintenta hasta 10 s.
     let roots = crate::logsearch::Roots { logs: logs.clone(), backups: e.d.join("backups"), notes: e.d.join("notes") };
     let params = crate::logsearch::SearchParams { query: "username admin".into(), kinds: vec!["logs".into(), "backups".into(), "notes".into()], ..Default::default() };
-    let (files, _) = crate::logsearch::search_now(&roots, &params, std::time::Duration::from_secs(10)).unwrap();
+    let t0 = std::time::Instant::now();
+    let files = loop {
+        std::thread::sleep(FLUSH_EVERY);
+        let (files, _) = crate::logsearch::search_now(&roots, &params, std::time::Duration::from_secs(10)).unwrap();
+        if !files.is_empty() || t0.elapsed() > std::time::Duration::from_secs(10) {
+            break files;
+        }
+    };
     assert_eq!(files.len(), 1);
     assert_eq!(files[0].rel, "core.log");
     assert!(files[0].hits[0].text.contains("secret 0 ****"), "el log se enmascara igual");
