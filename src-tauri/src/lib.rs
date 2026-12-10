@@ -634,6 +634,14 @@ fn save_note(name: String, content: String, state: State<'_, AppState>) -> Resul
     notes::save(&state.notes_dir(), &name, &content)
 }
 
+/// Crea una nota sin reemplazar ninguna (también una con otra capitalización o protegida): Notas la usa
+/// para guardar aparte cambios locales que no pudo unir con un cambio externo.
+#[tauri::command(async)]
+fn note_create_new(name: String, content: String, state: State<'_, AppState>) -> Result<(), String> {
+    data_ready(&state)?;
+    notes::create(&state.notes_dir(), &name, &content)
+}
+
 #[tauri::command(async)]
 fn rename_note(from: String, to: String, state: State<'_, AppState>) -> Result<String, String> {
     data_ready(&state)?;
@@ -1516,6 +1524,7 @@ pub fn run() {
             list_notes,
             read_note,
             save_note,
+            note_create_new,
             rename_note,
             delete_note,
             search_notes,

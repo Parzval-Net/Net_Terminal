@@ -123,6 +123,9 @@ pub trait Host {
     fn history(&self, id: &str, max: usize) -> Option<String>;
     /// Un script tiene tomada la conexión.
     fn busy(&self, id: &str) -> bool;
+    /// Queda cupo para enviar un cambio sin diálogo (política «Aprobar cada comando» apagada); si no,
+    /// se pregunta. Acota lo que el registro principal de auditoría crece sin decisión del usuario.
+    fn unapproved_ok(&self) -> bool;
     fn data_dir(&self) -> PathBuf;
     fn logs_dir(&self) -> PathBuf;
     fn notes_dir(&self) -> PathBuf;
@@ -1141,8 +1144,8 @@ fn gate(ctx: &Ctx, host: &dyn Host, tool: &str, info: &ConnInfo, session: &Sessi
 }
 
 /// `gate` con el texto extra del diálogo (`subject`) y, con `always`, aprobación aunque la política
-/// «Aprobar cada comando» esté apagada (las acciones de agentes nunca se envían sin preguntar; la
-/// ventana de consultas sigue valiendo si todas las líneas califican).
+/// «Aprobar cada comando» esté apagada (las acciones de agentes nunca se envían sin preguntar). La
+/// ventana de consultas no aprueba procedimientos ni descubrimientos: Rust la rechaza (`window_lines`).
 #[allow(clippy::too_many_arguments)]
 fn gate_with(ctx: &Ctx, host: &dyn Host, tool: &str, info: &ConnInfo, session: &Session, command: &str, subject: Option<&str>, always: bool) -> Result<Option<String>, String> {
     let deny = |decision: &str, risk: Option<&str>, msg: String| {
@@ -1162,7 +1165,9 @@ fn gate_with(ctx: &Ctx, host: &dyn Host, tool: &str, info: &ConnInfo, session: &
         let risk = host.query_ui("risk", json!({ "command": command })).and_then(|v| v.as_str().map(str::to_string));
         // Sin la política igual se pregunta lo que puede cortar servicio, como en scripts, difusión
         // y Notas; también si la interfaz no clasificó el comando (no se sabe qué riesgo tiene).
-        if matches!(risk.as_deref(), Some("read" | "change")) {
+        // Una consulta va al archivo de lecturas; un cambio, al registro principal, con tope por hora
+        // (pasado el tope se pregunta: miles de cambios sin diálogo no rotan fuera lo aprobado).
+        if risk.as_deref() == Some("read") || (risk.as_deref() == Some("change") && host.unapproved_ok()) {
             audit(ctx, host, tool, Some(&info.id), Some(&info.name), Some(command), risk.as_deref(), "sin_aprobacion");
             return Ok(risk);
         }
@@ -1181,6 +1186,7 @@ fn gate_with(ctx: &Ctx, host: &dyn Host, tool: &str, info: &ConnInfo, session: &
         VerdictKind::Rejected => deny("rechazado", risk, "El usuario rechazó la ejecución".into()),
         VerdictKind::TimedOut => deny("tiempo_agotado", risk, "Nadie aprobó la ejecución a tiempo (2 minutos): se rechazó".into()),
         VerdictKind::Busy => deny("bloqueado", None, "Hay demasiadas solicitudes esperando aprobación; reintenta después".into()),
+        VerdictKind::WindowRefused => deny("ventana_invalida", risk, "La ventana de consultas no puede aprobar esta solicitud: se rechazó".into()),
     }
 }
 
@@ -1334,7 +1340,8 @@ fn open_session(ctx: &Ctx, host: &dyn Host, a: &Args) -> Result<Out, String> {
         VerdictKind::TimedOut => "tiempo_agotado",
         VerdictKind::Busy => "bloqueado",
         // La ventana de consultas nunca abre sesiones.
-        VerdictKind::Rejected | VerdictKind::AutoWindow => "rechazado",
+        VerdictKind::Rejected => "rechazado",
+        VerdictKind::AutoWindow | VerdictKind::WindowRefused => "ventana_invalida",
     };
     audit(ctx, host, "open_session", None, Some(&session.name), None, None, decision);
     if decision != "aprobado" {
@@ -1548,7 +1555,16 @@ fn name_key(s: &str) -> String {
             'ſ' => 's',
             c => c,
         })
-        .collect()
+        .collect::<String>()
+        // Plegados de mayúsculas que cambian el largo (APFS y NTFS tratan «Straße» y «Strasse» como la misma
+        // nota): sin esto, el usuario aprobaría y luego fallaría con «Ya existe».
+        .replace('ß', "ss")
+        .replace('ﬀ', "ff")
+        .replace('ﬁ', "fi")
+        .replace('ﬂ', "fl")
+        .replace('ﬃ', "ffi")
+        .replace('ﬄ', "ffl")
+        .replace(['ﬅ', 'ﬆ'], "st")
 }
 
 /// Notas en disco por su nombre lógico, sin filtrar nada: `.txt`, protegidas (`.ntenc`), cifradas por
@@ -1734,17 +1750,27 @@ impl Drop for TabClaim<'_> {
 fn claim_tab<'a>(ctx: &Ctx, host: &'a dyn Host, tool: &str, info: &ConnInfo, purpose: &str) -> Result<TabClaim<'a>, String> {
     let token: String = crate::seal::random::<16>().iter().map(|b| format!("{b:02x}")).collect();
     let claim = TabClaim { host, token };
-    let reply = host.query_ui("tab_claim", json!({ "connection_id": info.id, "token": claim.token, "purpose": purpose }));
-    let err = match reply {
-        None => Some("La interfaz no respondió al tomar la pestaña: no se envió nada".to_string()),
-        Some(v) => ui_error(&v).or_else(|| (v != Value::Bool(true)).then(|| "La interfaz no tomó la pestaña: no se envió nada".to_string())),
+    // Un script que empezó en la pestaña mientras el usuario decidía: no se mezclan las líneas.
+    let err = if host.busy(&info.id) {
+        Some(format!("{} No se envió nada.", crate::scripts::BUSY))
+    } else {
+        claim_reply(host.query_ui("tab_claim", json!({ "connection_id": info.id, "token": claim.token, "purpose": purpose })))
     };
     match err {
         None => Ok(claim),
         Some(e) => {
-            audit(ctx, host, tool, Some(&info.id), Some(&info.name), Some(&format!("no se envió: {e}")), None, "error");
+            // Hubo aprobación del usuario: queda en el registro principal.
+            audit(ctx, host, tool, Some(&info.id), Some(&info.name), Some(&format!("no se envió: {e}")), None, "no_enviado");
             Err(e)
         }
+    }
+}
+
+/// Respuesta de la interfaz a `tab_claim`: None si tomó la pestaña; el motivo si no (o no respondió).
+fn claim_reply(reply: Option<Value>) -> Option<String> {
+    match reply {
+        None => Some("La interfaz no respondió al tomar la pestaña: no se envió nada".to_string()),
+        Some(v) => ui_error(&v).or_else(|| (v != Value::Bool(true)).then(|| "La interfaz no tomó la pestaña: no se envió nada".to_string())),
     }
 }
 
@@ -1883,7 +1909,8 @@ fn agent_note_name(name: &str) -> Result<(), String> {
 /// ni invisibles (lo que se aprueba es lo que se guarda).
 fn note_text(a: &Args, k: &str) -> Result<String, String> {
     let raw = a.str_req(k, MAX_NOTE_TEXT)?;
-    crate::mcp::visible_command(raw).map_err(|e| if e.starts_with("Comando vacío") { format!("Falta `{k}`") } else { e.replacen("El comando", "El texto", 1) })
+    // Texto libre que el usuario ve completo: admite emoji (selectores de variante y ZWJ en secuencias).
+    crate::mcp::visible_text(raw).map_err(|e| if e.starts_with("Texto vacío") { format!("Falta `{k}`") } else { e })
 }
 
 
@@ -1895,7 +1922,8 @@ fn note_gate(ctx: &Ctx, host: &dyn Host, tool: &str, name: &str, text: &str, sub
         VerdictKind::TimedOut => "tiempo_agotado",
         VerdictKind::Busy => "bloqueado",
         // La ventana de consultas nunca escribe notas.
-        VerdictKind::Rejected | VerdictKind::AutoWindow => "rechazado",
+        VerdictKind::Rejected => "rechazado",
+        VerdictKind::AutoWindow | VerdictKind::WindowRefused => "ventana_invalida",
     };
     audit(ctx, host, tool, None, Some(name), Some(text), None, decision);
     match decision {
@@ -2238,6 +2266,8 @@ pub(crate) mod testhost {
         pub conns: Vec<(ConnInfo, Session)>,
         pub history: HashMap<String, String>,
         pub busy: Vec<String>,
+        /// Cambios que aún puede enviar sin diálogo (tope por hora simulado).
+        pub unapproved_left: Mutex<usize>,
         pub verdict: Mutex<Verdict>,
         pub asked: Mutex<Vec<(String, String)>>,
         pub sent: Mutex<Vec<(String, String)>>,
@@ -2263,6 +2293,8 @@ pub(crate) mod testhost {
         pub ui_bad_line: bool,
         /// Respuesta de la interfaz a `tab_claim`: None toma la pestaña; Some("") no responde; otro texto es el error.
         pub claim: Option<&'static str>,
+        /// Un script empieza en la pestaña en cuanto el usuario responde el diálogo.
+        pub script_on_ask: bool,
     }
 
     /// Interfaz simulada de CLI Lab: líneas sin comentarios, plantillas {{x}} y variables secretas
@@ -2361,6 +2393,7 @@ pub(crate) mod testhost {
                 conns,
                 history,
                 busy: vec![],
+                unapproved_left: Mutex::new(usize::MAX),
                 verdict: Mutex::new(Verdict { kind: VerdictKind::Approved, risk: Some("read".into()) }),
                 asked: Mutex::new(vec![]),
                 sent: Mutex::new(vec![]),
@@ -2377,6 +2410,7 @@ pub(crate) mod testhost {
                 topo_off: false,
                 ui_bad_line: false,
                 claim: None,
+                script_on_ask: false,
             }
         }
     }
@@ -2398,7 +2432,15 @@ pub(crate) mod testhost {
             self.history.get(id).map(|h| cap_tail(h, max))
         }
         fn busy(&self, id: &str) -> bool {
-            self.busy.iter().any(|b| b == id)
+            self.busy.iter().any(|b| b == id) || (self.script_on_ask && !self.asked.lock().unwrap().is_empty())
+        }
+        fn unapproved_ok(&self) -> bool {
+            let mut n = self.unapproved_left.lock().unwrap();
+            if *n == 0 {
+                return false;
+            }
+            *n -= 1;
+            true
         }
         fn data_dir(&self) -> PathBuf {
             self.dir.clone()
@@ -2911,6 +2953,25 @@ mod tests {
         let _ = std::fs::remove_dir_all(&outside);
     }
 
+    /// N1: con «Aprobar cada comando» apagado, los cambios sin diálogo tienen tope; pasado, se pregunta.
+    #[test]
+    fn unapproved_changes_are_capped_then_asked() {
+        let mut h = FakeHost::new();
+        h.risk = "change";
+        *h.unapproved_left.lock().unwrap() = 1;
+        let lax = McpConfig { require_approval: false, ..cfg() };
+        call_ok(&lax, &h, "run_command", json!({ "connection_id": "t1#1", "command": "vlan 20" }));
+        assert!(h.asked.lock().unwrap().is_empty());
+        assert_eq!(h.audits.lock().unwrap().last().unwrap()["decision"], "sin_aprobacion");
+        call_ok(&lax, &h, "run_command", json!({ "connection_id": "t1#1", "command": "vlan 21" }));
+        assert_eq!(h.asked.lock().unwrap().len(), 1, "agotado el tope, se pregunta");
+        assert_eq!(h.audits.lock().unwrap().last().unwrap()["decision"], "aprobado");
+        // Las consultas no gastan el tope (van al archivo de lecturas).
+        h.risk = "read";
+        call_ok(&lax, &h, "run_command", json!({ "connection_id": "t1#1", "command": "show clock" }));
+        assert_eq!(h.asked.lock().unwrap().len(), 1);
+    }
+
     #[test]
     fn local_terminal_always_asks_even_without_policy() {
         let h = FakeHost::new();
@@ -3268,6 +3329,9 @@ mod tests {
         fn busy(&self, id: &str) -> bool {
             self.0.busy(id)
         }
+        fn unapproved_ok(&self) -> bool {
+            self.0.unapproved_ok()
+        }
         fn data_dir(&self) -> PathBuf {
             self.0.data_dir()
         }
@@ -3546,6 +3610,15 @@ mod tests {
     fn create_note_never_overwrites_folded_names() {
         let h = FakeHost::new();
         let notes = h.notes_dir();
+        // «Straße» y «Strasse» son la misma nota para APFS: se rechaza antes de preguntar, no después.
+        std::fs::write(notes.join("Straße.txt"), "original\n").unwrap();
+        for name in ["Strasse", "STRASSE"] {
+            assert!(call_err(&acts(), &h, NOTE_CREATE_TOOL, json!({ "name": name, "content": "x" })).contains("Ya existe"), "{name}");
+        }
+        assert!(h.asked.lock().unwrap().is_empty(), "sin diálogo");
+        assert_eq!(name_key("Straße"), name_key("STRASSE"));
+        assert_eq!(name_key("ﬁltros"), name_key("filtros"));
+        std::fs::remove_file(notes.join("Straße.txt")).unwrap();
         std::fs::write(notes.join("Script backup.txt"), "show running-config\n").unwrap();
         std::fs::write(notes.join("Configuración.txt"), "original\n").unwrap();
         for name in ["ſcript backup", "Configuracio\u{301}n", "CONFIGURACIÓN", "configuracion", "Script Backup", "script backup", "RED", "Protegida", "VIEJA"] {
@@ -3717,6 +3790,16 @@ mod tests {
     /// por cualquier camino (también si la interfaz rechaza la toma o no responde); sin toma no se envía nada.
     #[test]
     fn actions_claim_the_tab_after_approval_and_release_it_by_token() {
+        // N2: un script que empieza mientras el usuario decide se revisa de nuevo al tomar la pestaña.
+        for (tool, args) in [(LAB_TOOL, vlan_args(json!({}))), (DISCOVER_TOOL, json!({ "connection_id": "t1#1" }))] {
+            let mut h = FakeHost::new();
+            h.script_on_ask = true;
+            let e = call_err(&acts(), &h, tool, args);
+            assert!(e.contains("No se envió nada"), "{tool}: {e}");
+            assert!(h.sent.lock().unwrap().is_empty(), "{tool}");
+            assert_eq!(queried(&h, "tab_claim"), 0, "{tool}: ni siquiera se pide la toma");
+            assert_eq!(h.audits.lock().unwrap().last().unwrap()["decision"], "no_enviado");
+        }
         let tokens = |h: &FakeHost, kind: &str| -> Vec<String> {
             h.queries.lock().unwrap().iter().filter(|(k, _)| k == kind).map(|(_, a)| a["token"].as_str().unwrap().to_string()).collect()
         };
@@ -3742,7 +3825,7 @@ mod tests {
                 assert!(e.contains("no se envió nada") || e.contains("CLI Lab"), "{tool}: {e}");
                 assert!(h.sent.lock().unwrap().is_empty(), "{tool}: sin toma no se envía nada");
                 assert_eq!(tokens(&h, "tab_claim"), tokens(&h, "tab_release"), "{tool}: se libera aunque la toma falle o venza");
-                assert_eq!(h.audits.lock().unwrap().last().unwrap()["decision"], "error");
+                assert_eq!(h.audits.lock().unwrap().last().unwrap()["decision"], "no_enviado");
             }
         }
     }

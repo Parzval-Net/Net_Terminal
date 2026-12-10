@@ -165,6 +165,9 @@ export function labPrepare(ctx: ActionsCtx, args: Record<string, unknown>) {
   if (!t || !t.connected) return { error: "La pestaña de esa conexión ya no está conectada" };
   if (t.tab.readOnly) return { error: "La pestaña está en solo lectura" };
   if (labOwns(t.tab.id)) return { error: "El CLI Lab u otra acción de un agente está usando esa pestaña: espera a que termine" };
+  // Un salto de Topología (en curso o ya hecho) deja la pestaña en otro equipo que el que muestra el diálogo.
+  const hop = topoTabGuard(t.tab.id);
+  if (hop) return { error: hop };
   const text = str(args.text, 64 * 1024);
   const vars = templateVars(text);
   const secret = vars.filter(isSecretVar);
@@ -186,7 +189,10 @@ export function labPrepare(ctx: ActionsCtx, args: Record<string, unknown>) {
 
 /**
  * Toma la pestaña de una conexión para una acción ya aprobada (`purpose`: "lab" o "topology") con el
- * token de esa solicitud. Se revisa de nuevo lo que pudo cambiar mientras el usuario decidía.
+ * token de esa solicitud. Se revisa de nuevo lo que pudo cambiar mientras el usuario decidía, para los
+ * dos propósitos: solo lectura, difusión, CLI Lab u otra acción de agente, y saltos de Topología en
+ * curso o ya hechos (un salto escribiendo una credencial se mezclaría con las líneas). Falla cerrado.
+ * Los scripts en curso los revisa Rust (`host.busy`) antes de pedir la toma.
  */
 export function tabClaim(ctx: ActionsCtx, args: Record<string, unknown>) {
   const token = str(args.token, 64);
@@ -194,7 +200,9 @@ export function tabClaim(ctx: ActionsCtx, args: Record<string, unknown>) {
   if (!t || !t.connected) return { error: "La pestaña de esa conexión ya no está conectada" };
   if (t.tab.readOnly) return { error: "La pestaña está en solo lectura" };
   if (isBroadcastRunning()) return { error: "Hay un envío a varias sesiones en curso: espera a que termine" };
-  if (args.purpose === "topology") {
+  const hop = topoTabGuard(t.tab.id);
+  if (hop) return { error: hop };
+  if (args.purpose !== "lab") {
     const d = discoveryTab(ctx, str(args.connection_id, 128));
     if ("error" in d) return d;
   }

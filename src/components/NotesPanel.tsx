@@ -13,7 +13,7 @@ import { fontStack } from "../lib/theme";
 import { isMac, modLabel } from "../lib/platform";
 import { PanelResize, panelClass } from "./PanelResize";
 import { plural } from "../lib/plural";
-import { keepLocalName, reconcileNote } from "../lib/noteSync";
+import { externalSyncQueue, type SyncIO } from "../lib/noteSync";
 
 /** Atajos del editor de notas: Ctrl o ⌘ más Enter (sin la tecla extra que usan los atajos globales de la app). */
 const sendKey = isMac ? "⌘" : "Ctrl+";
@@ -140,6 +140,8 @@ export const NotesPanel = memo(function NotesPanel(p: Props) {
   const base = useRef<{ name: string; text: string } | null>(null);
   /** Guardado en vuelo: un cambio externo espera a que termine antes de leer el disco. */
   const saving = useRef<Promise<void>>(Promise.resolve());
+  /** Conciliación con un cambio externo en curso: el autoguardado por tiempo espera (no se pierde). */
+  const holding = useRef(0);
   // Nota protegida abierta: el texto descifrado vive solo en `content` y se borra al bloquear.
   const [unlocked, setUnlocked] = useState(false);
   const unlockedRef = useRef(false);
@@ -174,6 +176,12 @@ export const NotesPanel = memo(function NotesPanel(p: Props) {
       done();
     }
   }, []);
+
+  /** Autoguardado por tiempo: si hay una conciliación con un cambio externo en curso, espera. */
+  const autoFlush = () => {
+    if (holding.current > 0) saveTimer.current = window.setTimeout(autoFlush, 300);
+    else void flushSave();
+  };
 
   const writeJob = async (job: { name: string; content: string; secure: boolean }) => {
     if (job.secure) {
@@ -270,50 +278,54 @@ export const NotesPanel = memo(function NotesPanel(p: Props) {
   }, []);
 
   // CLI Lab o un agente guardó una nota: aparece en la lista y, si es la abierta, se concilia con lo
-  // que hay aquí (noteSync.ts): sin cambios locales se recarga; con cambios, se suma lo agregado al final
-  // o, si la nota cambió de otra forma, lo local se guarda aparte. El autoguardado nunca pisa lo de afuera.
+  // que hay aquí (noteSync.ts), de a un aviso por vez: sin cambios locales se recarga; con cambios, se
+  // suma lo agregado al final o, si la nota cambió de otra forma, lo local se guarda aparte sin
+  // reemplazar ninguna nota. Lo local nunca se descarta: si no se puede guardar, queda sin guardar.
+  const openRef = useRef({ current, isProtected });
+  openRef.current = { current, isProtected };
+  const syncQueue = useRef<((name: string, appended?: string) => Promise<void>) | null>(null);
+  if (!syncQueue.current) {
+    const io: SyncIO = {
+      isOpen: (n) => openRef.current.current === n && !openRef.current.isProtected,
+      hold: (on) => {
+        holding.current += on ? 1 : -1;
+      },
+      settled: () => saving.current,
+      read: (n) => notesCall<string>("read_note", { name: n }),
+      base: (n) => (base.current?.name === n ? base.current.text : undefined),
+      setBase: (n, text) => {
+        base.current = { name: n, text };
+      },
+      pending: (n) => (pendingSave.current?.name === n && !pendingSave.current.secure ? pendingSave.current.content : null),
+      show: (n, text, pending) => {
+        window.clearTimeout(saveTimer.current);
+        pendingSave.current = pending ? { name: n, content: text, secure: false } : null;
+        setContent(text);
+        setSaved(!pending);
+      },
+      save: (n, text) =>
+        notesCall("save_note", { name: n, content: text }).then(
+          () => ((base.current = { name: n, text }), true),
+          () => false,
+        ),
+      create: (n, text) =>
+        notesCall("note_create_new", { name: n, content: text }).then(
+          () => true as const,
+          (e) => (/ya existe/i.test(String(e)) ? ("exists" as const) : String(e)),
+        ),
+      notice: (m) => flash(m),
+    };
+    syncQueue.current = externalSyncQueue(io);
+  }
   useEffect(() => {
-    const onSaved = async (e: Event) => {
+    const onSaved = (e: Event) => {
       const d = (e as CustomEvent<{ name: string; appended?: string }>).detail;
-      const name = d?.name;
       refresh();
-      if (!name || name !== current || isProtected) return;
-      window.clearTimeout(saveTimer.current);
-      await saving.current;
-      let disk: string;
-      try {
-        disk = await notesCall<string>("read_note", { name });
-      } catch {
-        return;
-      }
-      // Se lee lo local recién ahora: el usuario pudo seguir escribiendo mientras se leía el disco.
-      const job = pendingSave.current?.name === name ? pendingSave.current : null;
-      const r = reconcileNote(base.current?.name === name ? base.current.text : disk, job?.content ?? null, disk, d.appended);
-      base.current = { name, text: disk };
-      // Nada externo que unir: lo local sigue pendiente y se guarda como siempre.
-      if (job && !r.save && r.keepLocal === undefined && r.content === job.content) {
-        saveTimer.current = window.setTimeout(flushSave, 600);
-        return;
-      }
-      pendingSave.current = null;
-      setContent(r.content);
-      if (r.save) {
-        pendingSave.current = { name, content: r.content, secure: false };
-        await flushSave();
-      } else setSaved(true);
-      if (r.keepLocal !== undefined) {
-        const list = await notesCall<NoteInfo[]>("list_notes").catch(() => [] as NoteInfo[]);
-        const copy = keepLocalName(name, (n) => list.some((x) => x.name.toLowerCase() === n.toLowerCase()));
-        await notesCall("save_note", { name: copy, content: r.keepLocal }).then(
-          () => flash(`${name} cambió fuera de Notas: tus cambios sin guardar quedaron en «${copy}»`),
-          (err) => flash(`${name} cambió fuera de Notas y no se pudieron guardar aparte tus cambios: ${err}`),
-        );
-        refresh();
-      } else if (r.save) flash(`Se agregó texto a ${name} desde fuera de Notas: se unió con tus cambios`);
+      if (d?.name) syncQueue.current?.(d.name, d.appended).finally(refresh);
     };
     window.addEventListener("nt-note-saved", onSaved);
     return () => window.removeEventListener("nt-note-saved", onSaved);
-  }, [current, isProtected, refresh, flushSave]);
+  }, [refresh]);
 
   useEffect(() => {
     if (tool !== "search" || query.trim().length < 2) return setResults(null);
@@ -450,7 +462,7 @@ export const NotesPanel = memo(function NotesPanel(p: Props) {
     setSaved(false);
     pendingSave.current = { name: current, content: text, secure: isProtected };
     window.clearTimeout(saveTimer.current);
-    saveTimer.current = window.setTimeout(flushSave, 600);
+    saveTimer.current = window.setTimeout(autoFlush, 600);
   };
 
   const commitRename = async (to: string) => {
