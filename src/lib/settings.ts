@@ -37,6 +37,9 @@ export interface Settings {
   /** Pestañas arriba (por defecto) o en una columna a la izquierda. */
   tabLayout: TabLayout;
   terminalTheme: string;
+  /** Con `terminalTheme` en "auto": esquema con la interfaz clara y con la oscura ("auto" = el predeterminado de cada modo). */
+  terminalThemeLight: string;
+  terminalThemeDark: string;
   /** Razón de contraste mínima que xterm exige entre texto y fondo (1 = desactivado; ver MIN_CONTRAST_VALUES en theme.ts). */
   terminalMinContrast: number;
   /** Esquemas de color propios de la terminal (máx. 50; ver lib/termSchemes.ts). Se elige uno con `terminalTheme` por su id. */
@@ -169,6 +172,8 @@ export const defaultSettings: Settings = {
   appTheme: "system",
   tabLayout: "horizontal",
   terminalTheme: "auto",
+  terminalThemeLight: "auto",
+  terminalThemeDark: "auto",
   terminalMinContrast: 1,
   terminalSchemes: [],
   fontFamily: "",

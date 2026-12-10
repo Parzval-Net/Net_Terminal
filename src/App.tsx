@@ -168,7 +168,7 @@ function Workspace({
 }) {
   const systemDark = useSystemDark();
   const dark = settings.appTheme === "system" ? systemDark : settings.appTheme === "dark";
-  const preset = resolvePreset(settings.terminalTheme, dark, settings.terminalSchemes);
+  const preset = resolvePreset(settings.terminalTheme, dark, settings.terminalSchemes, { light: settings.terminalThemeLight, dark: settings.terminalThemeDark });
   /** Esquemas que se pueden elegir: los incluidos y los propios. */
   const allPresets = useMemo(() => [...presets, ...settings.terminalSchemes], [settings.terminalSchemes]);
   const [settingsOpen, setSettingsOpen] = useState(false);

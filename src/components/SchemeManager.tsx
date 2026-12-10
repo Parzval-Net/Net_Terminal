@@ -144,6 +144,7 @@ export function TermThemeGallery({
           </div>
         </>
       )}
+      <AutoPairPicker settings={s} appDark={appDark} choices={[...presets, ...custom]} onChange={onChange} />
       <p className="mt-2 text-[11.5px] text-muted">Pasa el mouse o enfoca una tarjeta para duplicarla como esquema propio, renombrarla, exportarla o eliminarla.</p>
       {notice && (
         <p role="status" className="mt-1 text-[11.5px] text-accent">
@@ -209,6 +210,36 @@ export function TermThemeGallery({
           />,
           document.body,
         )}
+    </div>
+  );
+}
+
+/** Con «Automático»: qué esquema usa la terminal con la interfaz clara y cuál con la oscura. */
+function AutoPairPicker({ settings: s, appDark, choices, onChange }: { settings: Settings; appDark: boolean; choices: TermPreset[]; onChange: (patch: Partial<Settings>) => void }) {
+  const auto = s.terminalTheme === "auto";
+  const rows = [
+    { key: "terminalThemeLight" as const, label: "Con interfaz clara", current: appDark ? "" : "actual" },
+    { key: "terminalThemeDark" as const, label: "Con interfaz oscura", current: appDark ? "actual" : "" },
+  ];
+  return (
+    <div className="mt-3 grid grid-cols-2 gap-3">
+      {rows.map(({ key, label, current }) => (
+        <label key={key} className="block">
+          <span className="block mb-1 text-[12px] font-medium text-muted">
+            {label}
+            {auto && current ? " (en uso)" : ""}
+          </span>
+          <select className="field" disabled={!auto} value={choices.some((p) => p.id === s[key]) ? s[key] : "auto"} onChange={(e) => onChange({ [key]: e.target.value })}>
+            <option value="auto">Predeterminado</option>
+            {choices.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
+              </option>
+            ))}
+          </select>
+        </label>
+      ))}
+      {!auto && <p className="col-span-2 -mt-1 text-[11.5px] text-muted">Se usan cuando el tema de terminal es Automático.</p>}
     </div>
   );
 }

@@ -225,10 +225,21 @@ export const presets: TermPreset[] = [
 /** Valores del contraste mínimo de la terminal (`minimumContrastRatio` de xterm): 1 lo desactiva. */
 export const MIN_CONTRAST_VALUES = [1, 3, 4.5, 7] as const;
 
-/** "auto" sigue el modo de la interfaz. */
-export function resolvePreset(id: string, appDark: boolean, custom: readonly TermPreset[] = []): TermPreset {
-  if (id === "auto") return presets[appDark ? 0 : 1];
-  return presets.find((p) => p.id === id) ?? custom.find((p) => p.id === id) ?? presets[appDark ? 0 : 1];
+/** Esquema que se usa con la interfaz clara y con la oscura cuando el tema es «auto» ("auto" = el de siempre). */
+export interface AutoPair {
+  light: string;
+  dark: string;
+}
+
+/**
+ * "auto" sigue el modo de la interfaz: con `pair`, el esquema elegido para ese modo (si ya no existe o es "auto",
+ * el predeterminado del modo). Un id fijo ignora `pair`.
+ */
+export function resolvePreset(id: string, appDark: boolean, custom: readonly TermPreset[] = [], pair?: AutoPair): TermPreset {
+  const fallback = presets[appDark ? 0 : 1];
+  const want = id === "auto" ? (appDark ? pair?.dark : pair?.light) : id;
+  if (!want || want === "auto") return fallback;
+  return presets.find((p) => p.id === want) ?? custom.find((p) => p.id === want) ?? fallback;
 }
 
 /**

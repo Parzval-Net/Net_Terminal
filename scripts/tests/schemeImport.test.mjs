@@ -292,6 +292,20 @@ const throwsImport = (text, re, label) => assert.throws(() => I.importSchemes(te
   assert.equal(T.sessionPreset("mi-esquema", glob, custom).id, "mi-esquema");
   assert.equal(T.sessionPreset("mi-esquema", glob, []), glob, "esquema borrado: el global");
   assert.equal(T.resolvePreset("mi-esquema", true, custom), custom[0], "objeto estable");
+  // Pareja claro/oscuro con «Automático».
+  assert.equal(S.defaultSettings.terminalThemeLight, "auto");
+  assert.equal(S.defaultSettings.terminalThemeDark, "auto");
+  const pair = { light: "mi-esquema", dark: "nord" };
+  assert.equal(T.resolvePreset("auto", true, custom, pair).id, "nord");
+  assert.equal(T.resolvePreset("auto", false, custom, pair).id, "mi-esquema");
+  assert.equal(T.resolvePreset("auto", true, custom, { light: "x", dark: "auto" }).id, "nt-dark", "«auto»: el predeterminado");
+  assert.equal(T.resolvePreset("auto", false, [], pair).id, "nt-light", "esquema propio borrado: el predeterminado");
+  assert.equal(T.resolvePreset("dracula", false, custom, pair).id, "dracula", "un tema fijo ignora la pareja");
+  assert.equal(T.resolvePreset("auto", true).id, "nt-dark", "sin pareja: como siempre");
+  for (const k of ["terminalThemeLight", "terminalThemeDark"]) {
+    assert.deepEqual(B.settingsPatch(S.defaultSettings, { sessions: [], folders: [], settings: { [k]: "nord" }, macros: null, highlight: null }, { settings: true, macros: false, highlight: false, dest: "" }), { [k]: "nord" });
+    assert.deepEqual(B.settingsPatch(S.defaultSettings, { sessions: [], folders: [], settings: { [k]: "../x" }, macros: null, highlight: null }, { settings: true, macros: false, highlight: false, dest: "" }), {}, "id inválido");
+  }
 }
 
 // ---------- Editor de paleta: contraste contra el fondo ----------
