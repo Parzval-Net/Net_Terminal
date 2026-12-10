@@ -599,18 +599,21 @@ export const TerminalView = memo(function TerminalView({ id, session, active, vi
         term.focus();
       }
       try {
+        const [cols, rows] = [term.cols, term.rows];
         await invoke("connect", {
           id: connId,
           // Modo de Retroceso ya resuelto: con BS, la PTY de ssh borra con ^H y se lo informa al servidor.
           session: { ...s, backspace: backspaceMode(s) },
-          cols: term.cols,
-          rows: term.rows,
+          cols,
+          rows,
           onData,
         });
         if (disposed || connIdRef.current !== connId) {
           invoke("disconnect", { id: connId }).catch(() => {});
           return;
         }
+        // Un cambio de tamaño mientras conectaba no llegó (la conexión aún no existía): se reenvía.
+        if (term.cols !== cols || term.rows !== rows) invoke("resize", { id: connId, cols: term.cols, rows: term.rows }).catch(() => {});
         if (statusRef.current === "connecting") {
           setStatus("connected");
           connectedAt = Date.now();
