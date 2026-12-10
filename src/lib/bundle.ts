@@ -116,7 +116,7 @@ export const SETTINGS_POLICY: { [K in keyof Settings]: SettingPolicy } = {
   terminalTheme: text(/^[\w.-]{1,64}$/, 64, "id de tema"),
   terminalThemeLight: text(/^[\w.-]{1,64}$/, 64, "id de tema"),
   terminalThemeDark: text(/^[\w.-]{1,64}$/, 64, "id de tema"),
-  terminalSchemes: { kind: "check", ok: Array.isArray, rule: `hasta ${MAX_SCHEMES} esquemas, solo colores #rrggbb o #rrggbbaa (validScheme)` },
+  terminalSchemes: { kind: "check", ok: Array.isArray, rule: `hasta ${MAX_SCHEMES} esquemas, solo colores #rrggbb, con alfa solo en la selección (validScheme)` },
   terminalMinContrast: { kind: "check", ok: (v) => typeof v === "number" && (MIN_CONTRAST_VALUES as readonly number[]).includes(v), rule: MIN_CONTRAST_VALUES.join(" | ") },
   fontFamily: text(/^[\p{L}\p{N} ,'"._-]*$/u, 120, "nombre de fuente sin símbolos"),
   fontSize: intIn(9, 28),

@@ -10,7 +10,7 @@
  * nada de `eval`, y todo valor que no sea un color hexadecimal rechaza el esquema. Cada formato produce
  * solo colores; el resultado pasa por `completeTheme` y el id lo asigna quien importa.
  */
-import { type ColorKey, ANSI_KEYS, MAX_SCHEMES, cleanName, completeTheme, isDarkColor, normHex, wtKey } from "./termSchemes";
+import { type ColorKey, ANSI_KEYS, MAX_SCHEMES, cleanName, colorForKey, completeTheme, isDarkColor, normHex, wtKey } from "./termSchemes";
 
 /** Tope del texto a analizar (un esquema real pesa de 1 a 20 KB). */
 export const MAX_IMPORT_BYTES = 256 * 1024;
@@ -62,7 +62,8 @@ function build(name: string, raw: Record<string, unknown>, label: string, dark?:
     if (v === undefined) continue;
     const c = typeof v === "string" ? hexColor(v) : null;
     if (!c) return fail(`${label}: «${k}» no es un color hexadecimal (#rrggbb)`);
-    colors[k as ColorKey] = c;
+    // El alfa solo vale en la selección: en el texto, el fondo o los ANSI se quita.
+    colors[k as ColorKey] = colorForKey(k as ColorKey, c);
   }
   if (!colors.background || !colors.foreground) return fail(`${label}: faltan el fondo o el color de texto`);
   const isDark = dark ?? isDarkColor(colors.background);

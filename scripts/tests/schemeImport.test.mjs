@@ -226,6 +226,19 @@ const throwsImport = (text, re, label) => assert.throws(() => I.importSchemes(te
 
 // ---------- Validador estricto ----------
 {
+  // Alfa solo en la selección: en el texto, el fondo, el cursor o los ANSI se quita en vez de dejar la
+  // terminal ilegible (y sin rechazar el esquema completo).
+  const al = K.validScheme({ id: "alfa-1", name: "Alfa", theme: { background: "#10182080", foreground: "#ffffff00", red: "#e5707a00", cursor: "#ffffff10", selectionBackground: "#2a3c5280" } });
+  assert.ok(al, "el esquema se acepta");
+  assert.equal(al.theme.foreground, "#ffffff", "sin alfa en el texto");
+  assert.equal(al.theme.background, "#101820", "sin alfa en el fondo");
+  assert.equal(al.theme.red, "#e5707a", "sin alfa en ANSI");
+  assert.equal(al.theme.cursor, "#ffffff", "sin alfa en el cursor");
+  assert.equal(al.theme.selectionBackground, "#2a3c5280", "la selección conserva el alfa");
+  const wt = I.importSchemes(JSON.stringify({ name: "Con alfa", background: "#101820", foreground: "#d5dbe300", selectionBackground: "#ffffff40" }), "x");
+  assert.equal(wt.schemes[0].theme.foreground, "#d5dbe3", "importación: alfa quitado del texto");
+  assert.equal(wt.schemes[0].theme.selectionBackground, "#ffffff40", "importación: selección con alfa");
+
   const ok = { id: "mio-1", name: "  Mi  esquema  ", dark: true, theme: { background: "#101820", foreground: "#D5DBE3", red: "#E5707A", selectionBackground: "#2a3c5280" } };
   const v = K.validScheme(ok);
   assert.ok(v);

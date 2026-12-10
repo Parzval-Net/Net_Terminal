@@ -1,7 +1,8 @@
 /**
  * Esquemas de color propios de la terminal (Ajustes › Apariencia). Un esquema es `{ id, name, dark, theme }`
  * como los presets de theme.ts, pero guardado en settings.json (`terminalSchemes`) y por eso validado de forma
- * estricta: solo colores `#rrggbb` o `#rrggbbaa`, claves conocidas, nombre e id acotados y un máximo de 50.
+ * estricta: solo colores `#rrggbb` (`#rrggbbaa` solo en la selección), claves conocidas, nombre e id acotados y un
+ * máximo de 50.
  * Lo mismo se aplica al leer settings.json y al importar un archivo .ntx (el archivo no es de confianza).
  */
 import type { ITheme } from "@xterm/xterm";
@@ -21,6 +22,16 @@ export const ANSI_KEYS = [
 /** Todas las claves de color que acepta un esquema propio. */
 export const COLOR_KEYS = ["background", "foreground", "cursor", "cursorAccent", "selectionBackground", ...ANSI_KEYS] as const;
 export type ColorKey = (typeof COLOR_KEYS)[number];
+/**
+ * Claves en que xterm mezcla el color con lo de abajo y el alfa tiene sentido. En el resto (texto, fondo, cursor,
+ * ANSI) un alfa bajo deja la terminal ilegible: `#ffffff00` como texto no se ve.
+ */
+const ALPHA_KEYS: ReadonlySet<ColorKey> = new Set(["selectionBackground"]);
+
+/** Color para la clave `k`: el alfa se conserva solo donde se admite y en el resto se quita (sin rechazar el esquema). */
+export function colorForKey(k: ColorKey, hex: string): string {
+  return hex.length === 9 && !ALPHA_KEYS.has(k) ? hex.slice(0, 7) : hex;
+}
 
 const hex2 = (n: number) => Math.max(0, Math.min(255, Math.round(n))).toString(16).padStart(2, "0");
 
@@ -92,7 +103,7 @@ export function validScheme(x: unknown): TermPreset | null {
     if (!Object.hasOwn(t, k) || t[k] === undefined) continue;
     const c = normHex(t[k]);
     if (!c) return null;
-    partial[k] = c;
+    partial[k] = colorForKey(k, c);
   }
   if (!partial.background || !partial.foreground) return null;
   const dark = typeof o.dark === "boolean" ? o.dark : isDarkColor(partial.background);
