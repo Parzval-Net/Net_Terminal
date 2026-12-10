@@ -607,6 +607,10 @@ const BUDGET = 8;
 /**
  * Procesa el flujo por líneas completas. Una línea incompleta (prompt, eco de teclas)
  * espera unos milisegundos por si llega el resto, y luego se escribe igual.
+ *
+ * Control de flujo: `push(text, done)` llama `done` cuando todo `text` ya pasó a `write` y este
+ * lo procesó (se le entrega como callback, como `term.write(data, cb)`). Se cuenta por caracteres
+ * de entrada, no por lo escrito: el resaltado agrega secuencias de color y retiene líneas.
  */
 export class StreamHighlighter {
   private pending = "";
@@ -615,17 +619,24 @@ export class StreamHighlighter {
   private timer: number | undefined;
   /** Continuación programada de una ráfaga a medio resaltar. */
   private later: number | undefined;
-  private write: (s: string) => void;
+  private write: (s: string, done?: () => void) => void;
   private rules: () => Compiled[];
   private bypass: () => boolean;
+  /** Caracteres de entrada recibidos y ya entregados a `write` (en total). */
+  private received = 0;
+  private consumed = 0;
+  /** Avisos de `push` pendientes, en orden: cada uno cuando `consumed` llegue a `end`. */
+  private waiting: { end: number; done: () => void }[] = [];
 
-  constructor(write: (s: string) => void, rules: () => Compiled[], bypass: () => boolean) {
+  constructor(write: (s: string, done?: () => void) => void, rules: () => Compiled[], bypass: () => boolean) {
     this.write = write;
     this.rules = rules;
     this.bypass = bypass;
   }
 
-  push(text: string) {
+  push(text: string, done?: () => void) {
+    this.received += text.length;
+    if (done) this.waiting.push({ end: this.received, done });
     const rules = this.rules();
     if (!rules.length || this.bypass()) {
       this.flush();
@@ -636,7 +647,7 @@ export class StreamHighlighter {
     // inmediato. Si había un prompt retenido, sale primero para conservar el orden.
     if (!text.includes("\n") && (text.length <= 4 || text.includes("\x1b"))) {
       this.flush();
-      this.out(text);
+      this.out(text, text.length);
       return;
     }
     this.pending += text;
@@ -659,7 +670,7 @@ export class StreamHighlighter {
         const inSlice = this.pending.lastIndexOf("\n", SLICE);
         end = (inSlice >= 0 ? inSlice : this.pending.indexOf("\n", SLICE)) + 1;
       }
-      this.out(highlightText(this.pending.slice(0, end), rules, this.midLine));
+      this.out(highlightText(this.pending.slice(0, end), rules, this.midLine), end);
       this.pending = this.pending.slice(end);
       if (this.pending.includes("\n") && performance.now() - t0 >= BUDGET) {
         this.later = window.setTimeout(() => this.drain(), 0);
@@ -684,13 +695,30 @@ export class StreamHighlighter {
     if (!this.pending) return;
     const text = this.pending;
     this.pending = "";
-    this.out(highlightText(text, this.rules(), this.midLine));
+    this.out(highlightText(text, this.rules(), this.midLine), text.length);
   }
 
-  private out(text: string) {
-    if (!text) return;
-    this.midLine = !text.endsWith("\n");
-    this.write(text);
+  /** Escribe `text`, que sale de `used` caracteres de entrada, con los avisos que así se completan. */
+  private out(text: string, used: number) {
+    this.consumed += used;
+    const done = this.settled();
+    if (text) this.midLine = !text.endsWith("\n");
+    // Un aviso sin texto (p. ej. un fragmento que solo traía parte de un carácter UTF-8) se entrega
+    // con una escritura vacía: xterm la procesa en orden, detrás de lo anterior.
+    if (text || done) this.write(text, done);
+  }
+
+  /** Avisos cuyo texto ya se entregó completo, juntos en un solo callback (o nada). */
+  private settled(): (() => void) | undefined {
+    const w = this.waiting;
+    if (!w.length || w[0].end > this.consumed) return undefined;
+    let n = 1;
+    while (n < w.length && w[n].end <= this.consumed) n++;
+    const ready = w.splice(0, n);
+    if (n === 1) return ready[0].done;
+    return () => {
+      for (const r of ready) r.done();
+    };
   }
 
   /**
@@ -698,13 +726,18 @@ export class StreamHighlighter {
    * entrega en trozos para que ceda entre ellos (su parser conserva el estado de un trozo al otro).
    */
   private outRaw(text: string) {
-    if (text.length <= SLICE) return this.out(text);
-    for (let i = 0; i < text.length; i += SLICE) this.out(text.slice(i, i + SLICE));
+    if (text.length <= SLICE) return this.out(text, text.length);
+    for (let i = 0; i < text.length; i += SLICE) {
+      const part = text.slice(i, i + SLICE);
+      this.out(part, part.length);
+    }
   }
 
   dispose() {
     window.clearTimeout(this.timer);
     window.clearTimeout(this.later);
+    // La terminal se cierra: sus avisos no se cumplen (la conexión se cierra con ella).
+    this.waiting = [];
   }
 }
 

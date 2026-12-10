@@ -492,6 +492,13 @@ fn write(id: String, data: String, app: tauri::AppHandle, state: State<'_, AppSt
     state.conns.write(&id, data.as_bytes())
 }
 
+/// Control de flujo de la salida: la interfaz confirma los bytes que xterm ya procesó (en lotes de
+/// 256 KB, ver `connection::Flow`). async: no pasa por el hilo principal, que entrega la salida.
+#[tauri::command(async)]
+fn ack_data(id: String, bytes: u64, state: State<'_, AppState>) {
+    state.conns.ack(&id, bytes)
+}
+
 #[tauri::command(async)]
 fn resize(id: String, cols: u16, rows: u16, state: State<'_, AppState>) -> Result<(), String> {
     state.conns.resize(&id, cols, rows)
@@ -1535,6 +1542,7 @@ pub fn run() {
             list_serial_ports,
             connect,
             write,
+            ack_data,
             resize,
             disconnect,
             send_break,
