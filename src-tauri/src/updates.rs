@@ -78,7 +78,15 @@ fn blocker_for(portable: bool, linux: bool, appimage: bool, on_dmg: bool) -> Opt
 
 async fn fetch(app: &AppHandle) -> Result<Option<Update>, String> {
     let url = endpoint().parse().map_err(|e| format!("Dirección de actualizaciones inválida: {e}"))?;
+    // En Windows el instalador sale con `process::exit(0)` sin `RunEvent::Exit`: sin esto se perdía lo
+    // pendiente de los logs y los cifrados quedaban sin bloque de cierre. Reemplaza el gancho por
+    // defecto del plugin, que solo hace `cleanup_before_exit`, y lo conserva.
+    let hook = app.clone();
     app.updater_builder()
+        .on_before_exit(move || {
+            crate::flush_on_exit(&hook);
+            hook.cleanup_before_exit();
+        })
         .endpoints(vec![url])
         .map_err(|e| e.to_string())?
         .timeout(Duration::from_secs(20))

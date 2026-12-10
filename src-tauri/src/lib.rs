@@ -1418,6 +1418,20 @@ fn disable_native_zoom(app: &tauri::AppHandle) {
     }
 }
 
+/// Lo que se hace antes de que el proceso termine: `process::exit` no corre los Drop, así que los logs
+/// abiertos se cierran aquí (la línea a medias de un log enmascarado queda en disco), los cifrados se
+/// vacían con su bloque de cierre y las llaves de la bóveda y de la nota abierta se borran de memoria.
+/// Lo llaman `RunEvent::Exit` y el instalador de actualizaciones en Windows, que sale con
+/// `process::exit(0)` sin pasar por ese evento.
+pub(crate) fn flush_on_exit(app: &tauri::AppHandle) {
+    if let Some(state) = app.try_state::<AppState>() {
+        state.conns.stop_all_logging();
+        datacrypt::flush_all(None);
+        state.creds.lock();
+        state.secure_notes.lock();
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     extend_path();
@@ -1701,16 +1715,7 @@ pub fn run() {
             }
         }
         // La llave de la bóveda y la de la nota abierta se borran de memoria al salir.
-        tauri::RunEvent::Exit => {
-            if let Some(state) = app.try_state::<AppState>() {
-                // `process::exit` no corre los Drop: los logs abiertos se cierran aquí para que la
-                // línea a medias (log enmascarado) quede en disco, y luego se vacían los cifrados.
-                state.conns.stop_all_logging();
-                datacrypt::flush_all(None);
-                state.creds.lock();
-                state.secure_notes.lock();
-            }
-        }
+        tauri::RunEvent::Exit => flush_on_exit(app),
         _ => {}
     });
 }
