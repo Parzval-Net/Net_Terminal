@@ -359,10 +359,39 @@ impl Sink {
 
 /// Quita secuencias ANSI, retornos de carro y caracteres de control sueltos.
 /// Conserva el estado entre llamadas porque una secuencia puede venir partida.
+///
+/// Reconoce (ECMA-48): CSI (`ESC [` … final 0x40-0x7E), OSC (`ESC ]` … BEL o ST), las cadenas DCS,
+/// SOS, PM y APC (`ESC P`/`X`/`^`/`_` … ST) y los escapes con bytes intermedios 0x20-0x2F, como
+/// `ESC ( B` de `sgr0`. CAN y SUB anulan la secuencia en curso. Una secuencia que no termina deja de
+/// consumirse al pasar el tope de largo, para no tragarse el resto de la sesión.
 #[derive(Default)]
 pub(crate) struct AnsiStripper {
-    state: u8, // 0 normal, 1 ESC, 2 CSI, 3 OSC
+    state: Esc,
+    /// Bytes consumidos de la secuencia en curso (para el tope).
+    len: usize,
 }
+
+#[derive(Default, Clone, Copy, PartialEq, Debug)]
+enum Esc {
+    #[default]
+    Normal,
+    /// Recién llegó ESC.
+    Start,
+    /// ESC seguido de bytes intermedios (0x20-0x2F), hasta el byte final.
+    Inter,
+    Csi,
+    Osc,
+    /// DCS, SOS, PM o APC: terminan solo con ST.
+    Str,
+    /// ESC dentro de OSC o de una cadena: si sigue `\` es ST.
+    OscSt,
+    StrSt,
+}
+
+/// Tope de largo de CSI y escapes con intermedios: los reales tienen unos pocos bytes.
+const CSI_MAX: usize = 256;
+/// Tope de OSC y cadenas (títulos, hipervínculos, OSC 52, DCS de terminfo).
+const STR_MAX: usize = 64 * 1024;
 
 impl AnsiStripper {
     /// Agrega a `out` el texto limpio. Un backspace solo borra lo agregado en esta llamada.
@@ -370,9 +399,9 @@ impl AnsiStripper {
         let base = out.len();
         out.reserve(bytes.len());
         for &b in bytes {
-            match self.state {
-                0 => match b {
-                    0x1b => self.state = 1,
+            if self.state == Esc::Normal {
+                match b {
+                    0x1b => self.enter(Esc::Start),
                     b'\r' | 0x07 | 0x00 => {}
                     0x08 => {
                         if out.len() > base {
@@ -380,26 +409,59 @@ impl AnsiStripper {
                         }
                     }
                     _ => out.push(b),
-                },
-                1 => {
-                    self.state = match b {
-                        b'[' => 2,
-                        b']' => 3,
-                        _ => 0,
-                    }
                 }
-                2 => {
-                    if (0x40..=0x7e).contains(&b) {
-                        self.state = 0;
-                    }
-                }
-                _ => {
-                    if b == 0x07 || b == b'\\' {
-                        self.state = 0;
-                    }
-                }
+                continue;
             }
+            // CAN y SUB cancelan cualquier secuencia.
+            if b == 0x18 || b == 0x1a {
+                self.state = Esc::Normal;
+                continue;
+            }
+            self.len += 1;
+            let max = if matches!(self.state, Esc::Osc | Esc::Str | Esc::OscSt | Esc::StrSt) { STR_MAX } else { CSI_MAX };
+            if self.len > max {
+                // Sin terminador a la vista: se deja de consumir y se sigue con texto normal.
+                self.state = Esc::Normal;
+                continue;
+            }
+            self.state = match (self.state, b) {
+                (Esc::Start, b'[') => Esc::Csi,
+                (Esc::Start, b']') => Esc::Osc,
+                (Esc::Start, b'P' | b'X' | b'^' | b'_') => Esc::Str,
+                (Esc::Start, 0x1b) => Esc::Start,
+                (Esc::Start | Esc::Inter, 0x20..=0x2f) => Esc::Inter,
+                // Byte final de un escape (con o sin intermedios), o un byte que no corresponde.
+                (Esc::Start | Esc::Inter, _) => Esc::Normal,
+                (Esc::Csi, 0x40..=0x7e) => Esc::Normal,
+                (Esc::Csi, 0x1b) => Esc::Start,
+                (Esc::Csi, _) => Esc::Csi,
+                (Esc::Osc, 0x07) => Esc::Normal,
+                (Esc::Osc, 0x1b) => Esc::OscSt,
+                (Esc::Osc, _) => Esc::Osc,
+                (Esc::Str, 0x1b) => Esc::StrSt,
+                (Esc::Str, _) => Esc::Str,
+                (Esc::OscSt | Esc::StrSt, b'\\') => Esc::Normal,
+                // ESC sin `\` dentro de la cadena: se toma como el inicio de otra secuencia.
+                (Esc::OscSt | Esc::StrSt, _) => {
+                    self.enter(Esc::Start);
+                    self.len = 1;
+                    match b {
+                        b'[' => Esc::Csi,
+                        b']' => Esc::Osc,
+                        b'P' | b'X' | b'^' | b'_' => Esc::Str,
+                        0x1b => Esc::Start,
+                        0x20..=0x2f => Esc::Inter,
+                        _ => Esc::Normal,
+                    }
+                }
+                (Esc::Normal, _) => Esc::Normal,
+            };
         }
+    }
+
+    fn enter(&mut self, state: Esc) {
+        self.state = state;
+        self.len = 0;
     }
 }
 
@@ -2237,6 +2299,42 @@ mod tests {
             assert!(lines[1].ends_with("] Cisco IOS"));
             let _ = std::fs::remove_dir_all(dir);
         }
+    }
+
+    fn strip_chunks(chunks: &[&[u8]]) -> String {
+        let mut s = super::AnsiStripper::default();
+        let mut out = Vec::new();
+        for c in chunks {
+            s.strip_into(c, &mut out);
+        }
+        String::from_utf8(out).unwrap()
+    }
+
+    #[test]
+    fn stripper_consumes_intermediates_strings_and_split_sequences() {
+        // sgr0 de terminfo (xterm): ESC ( B ESC [ m. Antes quedaba una "B" suelta.
+        assert_eq!(strip_chunks(&[b"\x1b[1mR1#\x1b(B\x1b[m show ip"]), "R1# show ip");
+        // Otros escapes con intermedios: juego de caracteres, DECALN, 7/8 bits.
+        assert_eq!(strip_chunks(&[b"a\x1b)0b\x1b#8c\x1b G\x1b%Gd"]), "abcd");
+        // DCS, SOS, PM y APC hasta ST, con BEL y "\" dentro que no los terminan.
+        assert_eq!(strip_chunks(&[b"x\x1bP1$r0m\x07a\\b\x1b\\y"]), "xy");
+        assert_eq!(strip_chunks(&[b"1\x1bXsos\x1b\\2\x1b^pm\x1b\\3\x1b_apc\x1b\\4"]), "1234");
+        // OSC con BEL y con ST; un "\" suelto dentro (ruta de OSC 7) no lo corta.
+        assert_eq!(strip_chunks(&[b"\x1b]0;R1\x07ok \x1b]7;file://h/C:\\x\x1b\\fin"]), "ok fin");
+        // Partidas entre bloques en cualquier punto.
+        assert_eq!(strip_chunks(&[b"a\x1b", b"(", b"Bb\x1bP", b"q#0;", b"2\x1b", b"\\c"]), "abc");
+        assert_eq!(strip_chunks(&[b"a\x1b]0;t", b"itulo\x1b", b"\\b"]), "ab");
+        // CAN anula la secuencia; ESC dentro de un CSI empieza otra.
+        assert_eq!(strip_chunks(&[b"a\x1b[12\x18b\x1b[1\x1b[0mc"]), "abc");
+        // DCS sin terminador: al pasar el tope se deja de consumir y el texto vuelve a verse.
+        let mut long = b"\x1bP".to_vec();
+        long.extend(std::iter::repeat_n(b'q', super::STR_MAX + 10));
+        let out = strip_chunks(&[&long, b"visible"]);
+        assert!(out.ends_with("visible") && out.len() < 64, "{}", out.len());
+        // CSI sin byte final tampoco se traga todo.
+        let mut csi = b"\x1b[".to_vec();
+        csi.extend(std::iter::repeat_n(b'1', super::CSI_MAX + 5));
+        assert!(strip_chunks(&[&csi, b"ok"]).ends_with("ok"));
     }
 
     /// Contraseña guardada escrita a pedido de un script: solo con un pedido de login en
