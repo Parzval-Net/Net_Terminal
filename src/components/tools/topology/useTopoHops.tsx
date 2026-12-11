@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { Route, SquareTerminal } from "lucide-react";
 import { atPrompt } from "../../../lib/cliText";
+import { writeConn } from "../../../lib/connWrite";
 import { CredStatus, credStatus } from "../../../lib/credentials";
 import {
   CameFrom,
@@ -25,7 +26,10 @@ import {
   routeNames,
   routeTitle,
   routeTooltip,
+  markHopTab,
   setRunningHops,
+  setTopoTabGuard,
+  syncHopTabs,
   stepHop,
   tabAtDevice,
   tabDevice,
@@ -44,6 +48,7 @@ import type { HopRun, KeyAsk } from "./topoTypes";
 const HOP_BUSY = "Esa pestaña tiene un salto en curso: espera a que llegue o falle.";
 const DISCOVERING = "Esa pestaña está descubriendo vecinos: espera a que termine.";
 const NOT_AT_PROMPT = "La pestaña no está en su prompt (login, contraseña, paginador o un comando en curso): termina ahí primero.";
+const HOP_ROUTE_AGENT = "Esa pestaña está en un equipo alcanzado por un salto de Topología: úsala desde Herramientas › Topología, que conoce su ruta.";
 
 /**
  * Saltos entre equipos y "Abrir terminal": la ruta de cada pestaña, las credenciales guardadas de los
@@ -189,6 +194,17 @@ export function useTopoHops({
   const tabWhy = (tabId?: string): string | undefined =>
     !tabId ? undefined : hopRunning.includes(tabId) ? HOP_BUSY : discoveringTabs.includes(tabId) ? DISCOVERING : notReady.includes(tabId) ? NOT_AT_PROMPT : undefined;
 
+  // Para los agentes de IA (discover_topology): una pestaña en un salto o que no se puede usar ahora se
+  // rechaza con el mismo motivo que el botón «Descubrir vecinos».
+  const tabBlockRef = useRef(tabBlock);
+  tabBlockRef.current = tabBlock;
+  useEffect(() => {
+    setTopoTabGuard((tabId) => (routesRef.current[tabId]?.steps.length ? HOP_ROUTE_AGENT : tabBlockRef.current(tabId)));
+    return () => setTopoTabGuard(null);
+  }, []);
+  // El registro de pestañas con salto sobrevive a esta vista (Herramientas cerrada): ver hopRegistry.ts.
+  useEffect(() => syncHopTabs(routes, hopRunning), [routes, hopRunning]);
+
   /** Preguntas de llave de los saltos, de a una: dos saltos que la piden a la vez ya no se pisan. */
   const [keyAsks, setKeyAsks] = useState<KeyAsk[]>([]);
 
@@ -252,6 +268,7 @@ export function useTopoHops({
     }
     const job = newHopChain({ steps, pivot, now: Date.now() });
     hopRuns.current.set(tabId, { tabId, job, route: full, base, pivotCred: pivotOk, openedAt: Date.now(), inplace: !!tab });
+    markHopTab(tabId);
     syncRuns();
     // Las casillas de credencial valen para este salto: no se recuerdan.
     setUsePivotCred(false);
@@ -310,7 +327,7 @@ export function useTopoHops({
         // pivote): si el pivote entró con llave, el primer "Password:" sería el del vecino y recibiría la del
         // pivote. Esa solo llega al vecino por hop_type_password, con la casilla marcada. Sin desarme no se envía.
         invoke("disarm_autofill", { conn: id })
-          .then(() => invoke("write", { id, data: a.data }))
+          .then(() => writeConn(id, a.data))
           .catch((e) => setMsg(String(e)));
         setMsg(`Enviado "${r.job.cmd}" en la pestaña "${t.name}"${r.job.steps.length > 1 ? ` (paso ${a.step + 1} de ${r.job.steps.length})` : ""}: ${st?.cred ? "se escribe la contraseña sola" : `autentícate en ${r.job.neighbor} si lo pide`}.`);
         // El pivote se registra con el nombre que mostró su prompt.
@@ -485,7 +502,7 @@ export function useTopoHops({
     const here = topoRef.current.nodes.find((n) => n.id === nodeId(names[names.length - 1]));
     const seen = vendorFromPrompt((term.screen?.(4) ?? "").replace(/\r/g, "").trimEnd());
     const cmd = backCommand(seen ?? vendorOfPlatform(here?.platform));
-    invoke("write", { id: term.connId, data: `${cmd}\r` }).catch((e) => setMsg(String(e)));
+    writeConn(term.connId, `${cmd}\r`).catch((e) => setMsg(String(e)));
     const tabId = term.tabId;
     setRoutes((m) => ({ ...m, [tabId]: truncateRoute(termRoute, termRoute.steps.length - 1) }));
     setMsg(`Enviado "${cmd}": esa pestaña vuelve a ${names[names.length - 2]}.`);

@@ -34,6 +34,7 @@ import { ConfirmDialog } from "./components/ConfirmDialog";
 import { hopCloseNote, runningHops } from "./lib/hopRegistry";
 import { CloseManyMessage } from "./components/CloseManyMessage";
 import { CloseScope, summarizeClose, tabsToClose } from "./lib/closeAll";
+import { CloseRequest, cancelAppClose, quitApp, setAppCloseHandler, shouldAskOnQuit } from "./lib/appClose";
 import { panelClass } from "./components/PanelResize";
 import { CommandsPanel } from "./components/CommandsPanel";
 import { vendorFor } from "./lib/vendorFor";
@@ -57,8 +58,10 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { ConnStatus, Session, Tab, TabState, historyKey, sessionTarget, tabTitle } from "./types";
 import { matchConnect, parseQuick, quickTarget } from "./lib/quickTarget";
-import { closeAllLabel, focusLabel, highlightLabel, historyLabel, isMac, localOsVendor, markHereLabel, modLabel, nextMarkLabel, prevMarkLabel } from "./lib/platform";
-import { presets, resolvePreset, useSystemDark } from "./lib/theme";
+import { closeAllLabel, focusLabel, highlightLabel, historyLabel, isMac, localOsVendor, markHereLabel, modLabel, nextMarkLabel, prevMarkLabel, zoomInLabel, zoomOutLabel, zoomResetLabel } from "./lib/platform";
+import { presets, resolvePreset, sessionPreset, useSystemDark } from "./lib/theme";
+import { ZOOM_DEFAULT, clampZoom } from "./lib/wheelZoom";
+import { ShortcutSheet } from "./components/ShortcutSheet";
 import { DataNotices, Settings, logOptions, useSettings } from "./lib/settings";
 import { useAlerts } from "./lib/alerts";
 import { useUpdater } from "./lib/useUpdater";
@@ -68,7 +71,7 @@ import { useTabPlatform } from "./lib/useTabPlatform";
 import { BroadcastBar, BroadcastDialog } from "./components/BroadcastDialog";
 import { BroadcastBanner } from "./components/BroadcastTarget";
 import { Resolved, getBroadcastRun, isBroadcastRunning, publishWorkspace, stopBroadcast, resolveTargets, runBroadcast, targetLabel, useBroadcastTarget, useWorkspace } from "./lib/broadcast";
-import { closeLab, isLabRunning, labOwns, openLab, useLabOpen } from "./lib/cliLab";
+import { agentOwns, closeLab, isLabRunning, labOwns, openLab, useLabOpen } from "./lib/cliLab";
 import { persist, stored } from "./lib/prefs";
 import { SplitPanes } from "./components/SplitPanes";
 import { SplitLayout, SplitState, fillPanes, paneRect } from "./lib/split";
@@ -167,7 +170,9 @@ function Workspace({
 }) {
   const systemDark = useSystemDark();
   const dark = settings.appTheme === "system" ? systemDark : settings.appTheme === "dark";
-  const preset = resolvePreset(settings.terminalTheme, dark);
+  const preset = resolvePreset(settings.terminalTheme, dark, settings.terminalSchemes, { light: settings.terminalThemeLight, dark: settings.terminalThemeDark });
+  /** Esquemas que se pueden elegir: los incluidos y los propios. */
+  const allPresets = useMemo(() => [...presets, ...settings.terminalSchemes], [settings.terminalSchemes]);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsSection, setSettingsSection] = useState<Section | undefined>();
   const [macroEdit, setMacroEdit] = useState<Macro | null | undefined>(undefined);
@@ -204,6 +209,8 @@ function Workspace({
     danger?: boolean;
     defaultCancel?: boolean;
     action: () => void;
+    /** Al cancelar (o cerrar el aviso sin confirmar). */
+    cancel?: () => void;
   } | null>(null);
   const [template, setTemplate] = useState<{ text: string; then: (filled: FilledTemplate) => void } | null>(null);
   const [sessions, setSessions] = useState<Session[]>([]);
@@ -213,6 +220,7 @@ function Workspace({
   /** `tabId`: la pestaña de conexión rápida que pasa a usar la sesión guardada. */
   const [modal, setModal] = useState<{ session?: Session; folder?: string; tabId?: string } | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [perfMeter, setPerfMeter] = useState(false);
   const [quickOpen, setQuickOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
@@ -249,9 +257,7 @@ function Workspace({
   useEffect(() => {
     const root = document.documentElement;
     root.dataset.theme = dark ? "dark" : "light";
-    root.style.setProperty("--term-bg", String(preset.theme.background));
-    root.style.setProperty("--term-fg", String(preset.theme.foreground));
-  }, [dark, preset]);
+  }, [dark]);
 
   useEffect(() => {
     const un = listen("open-settings", () => setSettingsOpen(true));
@@ -317,13 +323,26 @@ function Workspace({
       listen<string>("datacrypt-damaged", (e) =>
         toast(`Un archivo cifrado estaba dañado y se apartó (sigue cifrado): ${e.payload}. Se siguió en un archivo nuevo; detalle en Ajustes › Credenciales.`, "error"),
       ),
+      // El log de una pestaña no se puede escribir (disco lleno, sin permiso): aviso una vez y marca en la barra de estado.
+      listen<{ conn: string; session: string; path: string; error: string | null }>("log-issue", (e) => {
+        const { conn, session, path, error } = e.payload;
+        const id = [...controllers.current.entries()].find(([, c]) => c.connId() === conn)?.[0];
+        if (id) setStates((s) => (s[id] ? { ...s, [id]: { ...s[id], logError: error } } : s));
+        const file = path.split(/[\\/]/).pop();
+        toast(
+          error
+            ? `Log de ${session}: no se pudo grabar en ${file} (${error}). Se reintenta solo; lo que llegue mientras tanto no queda en el archivo.`
+            : `Log de ${session}: se retomó la grabación en ${file}. El archivo marca el lapso que no se grabó.`,
+          error ? "error" : "info",
+        );
+      }),
       // Carpeta cifrada bloqueada con «Detener las grabaciones de log al bloquear»: las pestañas lo reflejan.
       listen<string[]>("logs-stopped", (e) => {
         const conns = new Set(e.payload);
         const ids = [...controllers.current.entries()].filter(([, c]) => conns.has(c.connId())).map(([id]) => id);
         setStates((s) => {
           const next = { ...s };
-          for (const id of ids) if (next[id]) next[id] = { ...next[id], logPath: null };
+          for (const id of ids) if (next[id]) next[id] = { ...next[id], logPath: null, logError: null };
           return next;
         });
         if (ids.length) toast(ids.length === 1 ? "Se detuvo 1 grabación de log al bloquear." : `Se detuvieron ${ids.length} grabaciones de log al bloquear.`);
@@ -486,7 +505,7 @@ function Workspace({
   };
 
   const onLog = useCallback((id: string, path: string | null) => {
-    setStates((s) => (s[id] ? { ...s, [id]: { ...s[id], logPath: path } } : s));
+    setStates((s) => (s[id] ? { ...s, [id]: { ...s[id], logPath: path, logError: null } } : s));
   }, []);
 
   const onStatus = useCallback((id: string, status: ConnStatus) => {
@@ -514,6 +533,13 @@ function Workspace({
     [],
   );
   const activeTab = tabs.find((t) => t.id === activeId);
+  // La pestaña activa se funde con su terminal: toma los colores del esquema de su sesión, si lo fija.
+  const activePreset = sessionPreset(activeTab?.session.term_theme, preset, settings.terminalSchemes);
+  useEffect(() => {
+    const root = document.documentElement;
+    root.style.setProperty("--term-bg", String(activePreset.theme.background));
+    root.style.setProperty("--term-fg", String(activePreset.theme.foreground));
+  }, [activePreset]);
   const activeCtrl = () => (activeId ? controllers.current.get(activeId) : undefined);
   const activeConnected = !!activeTab && states[activeTab.id]?.status === "connected";
 
@@ -634,6 +660,31 @@ function Workspace({
     });
   };
 
+  /**
+   * Salir de la app (⌘Q, la X de la ventana, Alt+F4, menú Salir): el mismo aviso de "Cerrar todas",
+   * más lo que corre en el backend. Sin nada activo sale directo (ver lib/appClose.ts).
+   */
+  const onAppClose = (req: CloseRequest) => {
+    const summary = summarizeClose(tabs, states);
+    const bc = getBroadcastRun();
+    const ui = { broadcast: !!bc?.running, lab: isLabRunning() };
+    if (!shouldAskOnQuit(summary, req.activity, ui, settings.confirmClose)) return void quitApp();
+    setConfirm({
+      title: "¿Salir de NetTerminal?",
+      message: (
+        <CloseManyMessage scope="all" summary={summary} broadcast={ui.broadcast} split={false} toolsOpen={false} quit={{ ...req.activity, lab: ui.lab }} />
+      ),
+      label: "Salir",
+      danger: true,
+      defaultCancel: true,
+      action: () => void quitApp(),
+      cancel: () => void cancelAppClose(req.seq),
+    });
+  };
+  const appCloseRef = useRef(onAppClose);
+  appCloseRef.current = onAppClose;
+  useEffect(() => setAppCloseHandler((req) => appCloseRef.current(req)), []);
+
   // ---------- Difusión (envío a varias sesiones) ----------
   const bcTarget = useBroadcastTarget();
   const broadcastMode = bcTarget.mode !== "current";
@@ -680,6 +731,7 @@ function Workspace({
   const startBroadcast = (deviceDelayMs: number) => {
     if (!broadcast) return;
     if (isLabRunning()) return toast("El CLI Lab está ejecutando un script: espera a que termine o usa Detener", "error");
+    if (broadcast.resolved.targets.some((t) => agentOwns(t.id))) return toast("Un agente de IA está usando una de esas pestañas: espera a que termine", "error");
     setBcDelay(deviceDelayMs);
     const { text, resolved } = broadcast;
     setBroadcast(null);
@@ -723,6 +775,7 @@ function Workspace({
       return ctrl && ctrl.isConnected() && !tabs.find((x) => x.id === t.id)?.readOnly ? [{ conn: ctrl.connId(), platform: t.session.platform ?? null }] : [];
     });
     if (!targets.length) return toast("Conecta una sesión (que no esté en solo lectura) antes de ejecutar el script", "error");
+    if (l.targets.some((t) => agentOwns(t.id))) return toast("Un agente de IA está usando una de esas pestañas: espera a que termine", "error");
     try {
       const run = await apiRunScript(script, targets, {
         allowChanges: l.allowChanges,
@@ -779,7 +832,7 @@ function Workspace({
   );
   const catalog = useMemo(() => buildCatalog(allPacks, settings.disabledPacks), [allPacks, settings.disabledPacks]);
   // Servidor MCP: configuración, aprobaciones con ventana de consultas y consultas del backend.
-  const mcp = useMcp({ settings, tabs, states, controllers, catalog, monitors, sessionsRef, openTab, toast, toastFail });
+  const mcp = useMcp({ settings, tabs, states, controllers, catalog, monitors, sessionsRef, openTab, toast, toastFail, update });
 
   const updateSessions = async (changed: Session[]) => {
     try {
@@ -969,6 +1022,13 @@ function Workspace({
       // "Guardar como sesión…": la pestaña abierta pasa a ser la sesión guardada (sin reconectar).
       const tabId = modal?.tabId;
       if (tabId) setTabs((ts) => ts.map((t) => (t.id === tabId ? { ...t, session: saved } : t)));
+      // El esquema de color se ve al instante en las pestañas abiertas de esta sesión (sin reconectar).
+      else
+        setTabs((ts) =>
+          ts.some((t) => t.session.id === saved.id && t.session.term_theme !== saved.term_theme)
+            ? ts.map((t) => (t.session.id === saved.id ? { ...t, session: { ...t.session, term_theme: saved.term_theme } } : t))
+            : ts,
+        );
       setModal(null);
       if (connect && !tabId) openTab(saved);
     } catch (err) {
@@ -1017,13 +1077,13 @@ function Workspace({
     // Sesión cerrada: apagar el log solo evita que se reanude al reconectar.
     if (!enabled && states[activeId]?.status !== "connected") {
       const id = activeId;
-      setStates((s) => (s[id] ? { ...s, [id]: { ...s[id], logPath: null } } : s));
+      setStates((s) => (s[id] ? { ...s, [id]: { ...s[id], logPath: null, logError: null } } : s));
       return;
     }
     try {
       const path = await setLogging(ctrl.connId(), enabled, logOptions(settings));
       const id = activeId;
-      setStates((s) => (s[id] ? { ...s, [id]: { ...s[id], logPath: path } } : s));
+      setStates((s) => (s[id] ? { ...s, [id]: { ...s[id], logPath: path, logError: null } } : s));
     } catch (err) {
       toastFail("activar el log", err);
     }
@@ -1225,6 +1285,7 @@ function Workspace({
     },
     openMarks: (id: string | undefined = activeId ?? undefined) => id && controllers.current.get(id)?.openMarks(),
     setAutoMark: (autoMarkCommands: boolean) => update({ autoMarkCommands }),
+    zoomFont: (dir: 1 | -1) => update((s) => ({ fontSize: clampZoom(s.fontSize, dir) })),
     toggleReadOnly: (id: string | undefined = activeId ?? undefined) => {
       const t = tabs.find((x) => x.id === id);
       if (!t) return;
@@ -1531,7 +1592,7 @@ function Workspace({
               rect={pane >= 0 ? paneRect(split!.layout, pane) : undefined}
               onFocusPane={setActiveId}
               settings={settings}
-              theme={preset.theme}
+              theme={sessionPreset(t.session.term_theme, preset, settings.terminalSchemes).theme}
               onStatus={onStatus}
               onLog={onLog}
               logPath={states[t.id]?.logPath ?? null}
@@ -1543,6 +1604,7 @@ function Workspace({
               catalog={catalog}
               readOnly={t.readOnly}
               onAutoMark={h.setAutoMark}
+              onZoom={h.zoomFont}
             />
             );
           })}
@@ -1674,6 +1736,9 @@ function Workspace({
           title={modal.tabId ? "Guardar como sesión" : undefined}
           defaultFolder={modal.folder}
           folders={folders}
+          termPresets={allPresets}
+          termFallback={preset}
+          font={settings.fontFamily}
           onClose={() => setModal(null)}
           onSave={saveSession}
         />
@@ -1693,6 +1758,7 @@ function Workspace({
             mcpWindows={mcp.windows}
             onRevokeWindow={mcp.revoke}
             onRevokeWindows={mcp.revokeAll}
+            onShortcuts={() => setShortcutsOpen(true)}
             onChange={update}
             onClose={() => {
               setSettingsOpen(false);
@@ -1709,7 +1775,10 @@ function Workspace({
           confirmLabel={confirm.label}
           danger={confirm.danger}
           defaultCancel={confirm.defaultCancel}
-          onCancel={() => setConfirm(null)}
+          onCancel={() => {
+            confirm.cancel?.();
+            setConfirm(null);
+          }}
           onConfirm={() => {
             confirm.action();
             setConfirm(null);
@@ -1812,6 +1881,7 @@ function Workspace({
         </>
       )}
       {perfMeter && <PerfMeter onClose={() => setPerfMeter(false)} />}
+      {shortcutsOpen && <ShortcutSheet onClose={() => { setShortcutsOpen(false); activeCtrl()?.focus(); }} />}
       {paletteOpen && (
         <CommandPalette
           sessions={sessions}
@@ -1882,6 +1952,17 @@ function Workspace({
               detail: "Elige qué sesiones: XML compatible con SecureCRT o JSON",
               run: () => setExportFolder(""),
             },
+            { label: "Atajos de teclado", detail: "Hoja de solo lectura con todos los atajos de esta plataforma", run: () => setShortcutsOpen(true) },
+            { label: "Aumentar tamaño de fuente", detail: `Ahora ${settings.fontSize}px (máximo 28)`, shortcut: zoomInLabel, onlyWithQuery: true, run: () => h.zoomFont(1) },
+            { label: "Reducir tamaño de fuente", detail: `Ahora ${settings.fontSize}px (mínimo 9)`, shortcut: zoomOutLabel, onlyWithQuery: true, run: () => h.zoomFont(-1) },
+            { label: "Restablecer tamaño de fuente", detail: `Vuelve a ${ZOOM_DEFAULT}px`, shortcut: zoomResetLabel, onlyWithQuery: true, run: () => update({ fontSize: ZOOM_DEFAULT }) },
+            // Esquema global de la terminal (las sesiones con esquema propio conservan el suyo).
+            ...[{ id: "auto", name: "Automático" }, ...allPresets].map((p) => ({
+              label: `Esquema de terminal: ${p.name}`,
+              detail: settings.terminalTheme === p.id ? "Es el esquema actual" : p.id === "auto" ? "Sigue el modo claro u oscuro de la interfaz" : "Cambia el esquema de las pestañas sin esquema propio",
+              onlyWithQuery: true,
+              run: () => update({ terminalTheme: p.id }),
+            })),
             ...(tabs.length
               ? [
                   {

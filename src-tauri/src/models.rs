@@ -55,6 +55,10 @@ pub struct Session {
     pub flow_control: Option<String>,
     #[serde(default)]
     pub highlight: Option<String>,
+    /// Esquema de color de la terminal de esta sesión (id de un preset o de un esquema propio).
+    /// Sin valor, vale el de Ajustes. Solo afecta al panel de la terminal.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub term_theme: Option<String>,
     /// Comandos que se envían al conectar (uno por línea).
     #[serde(default)]
     pub on_connect: Option<String>,
@@ -111,7 +115,19 @@ pub struct Tunnel {
     pub dest_port: Option<u16>,
 }
 
+/// Id de esquema de terminal válido: letras, dígitos, `.`, `_` y `-` (hasta 64), como `terminalTheme`.
+pub fn valid_theme_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 64 && id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+}
+
 impl Session {
+    /// Quita un `term_theme` que no sea un id válido (la sesión se guarda igual, con el esquema global).
+    pub fn sanitize_term_theme(&mut self) {
+        if self.term_theme.as_deref().is_some_and(|t| !valid_theme_id(t)) {
+            self.term_theme = None;
+        }
+    }
+
     /// Sesión vacía (para importadores): solo nombre y tipo.
     pub fn blank(name: String, session_type: SessionType) -> Self {
         Session {
@@ -134,6 +150,7 @@ impl Session {
             parity: None,
             flow_control: None,
             highlight: None,
+            term_theme: None,
             on_connect: None,
             newline: None,
             backspace: None,

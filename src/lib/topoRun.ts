@@ -5,8 +5,32 @@
  * poder probarla sin sesión ni backend.
  */
 import { stripPager } from "./cliText";
-import { FALLBACK_COMMANDS, isCliError, withNoPager } from "./topology";
-import type { TopoVendor } from "./topology";
+import {
+  ADDRESS_COMMANDS,
+  FALLBACK_COMMANDS,
+  MAC_COMMANDS,
+  NEIGHBOR_COMMANDS,
+  PORT_COMMANDS,
+  ROUTING_COMMANDS,
+  buildMacPorts,
+  completeProtos,
+  deviceNode,
+  diffTopology,
+  isCliError,
+  isStale,
+  mergeNeighbors,
+  nameCollisions,
+  nodeId,
+  parseNeighbors,
+  parseOwnAddresses,
+  parsePortInfo,
+  parseRoutingNeighbors,
+  promptName,
+  vendorFromPrompt,
+  withNoPager,
+} from "./topology";
+import type { LinkProto, MacPort, Neighbor, OuiLookup, PortInfo, TopoLink, TopoVendor, Topology } from "./topology";
+import { scopeNeighbors, type TopoScope } from "./topoInsights";
 
 /** Lo que devuelve la ejecución de un comando: su salida y, si se cortó, el motivo (ver deviceRun.ts). */
 export interface ExecResult {
@@ -138,4 +162,107 @@ export async function pagerOffOnHop(
     // Rechazado o sin respuesta: se sigue con el paginador del equipo.
   }
   return cmd;
+}
+
+// ---------- Fusión de lo leído (botón «Descubrir vecinos» y agentes de IA) ----------
+
+/** Lo leído de un equipo, listo para sumarlo al diagrama. */
+export interface Discovered {
+  /** Nombre según el prompt (o la sesión) e IP de gestión. */
+  name: string;
+  ip?: string;
+  /** Vecinos CDP/LLDP y de ruteo. */
+  neighbors: Neighbor[];
+  routing: Neighbor[];
+  ports?: Record<string, PortInfo>;
+  addrs?: string[];
+  macs?: Record<string, MacPort>;
+  /** Protocolos leídos completos: solo de ellos se da por retirado un enlace que el equipo dejó de informar. */
+  complete: LinkProto[];
+}
+
+/**
+ * Cómo se suma un descubrimiento al diagrama `before`, igual para el botón de Topología (consola o SNMP)
+ * y para un agente de IA: equipo ya dibujado por nombre o por IP (el prompt puede traer otro dominio),
+ * alcance elegido en el panel y `mergeNeighbors` con sus topes. `apply` se usa con la versión vigente del
+ * diagrama (actualización funcional); `after` es el resultado sobre `before`, para los avisos.
+ */
+export function discoveryMerge(before: Topology, d: Discovered, scope: TopoScope, now: number) {
+  const known = deviceNode(before, d.name, d.ip);
+  const shown = known?.name ?? d.name;
+  const selfId = known?.id ?? nodeId(d.name);
+  const sc = scopeNeighbors(before, shown, [...d.neighbors, ...d.routing], scope);
+  const opts = { complete: d.complete, seen: d.neighbors, now };
+  const device = { name: d.name, ip: d.ip, ports: d.ports, addrs: d.addrs, macs: d.macs };
+  const apply = (t: Topology) => mergeNeighbors(t, device, sc.kept, opts);
+  return { known, shown, selfId, sc, apply, after: apply(before), collisions: nameCollisions(before, d.neighbors) };
+}
+
+/** Enlaces que pasaron a «no visto» con la fusión. */
+export const newlyStale = (before: Topology, after: Topology) => after.links.filter(isStale).length - before.links.filter(isStale).length;
+
+/**
+ * Comandos que un agente de IA envía para descubrir (herramienta MCP discover_topology): los de consulta
+ * del botón, con las mismas fuentes activas, en una lista fija que el usuario aprueba tal cual. Sin
+ * alternativas por versión, sin filtro sin paginador (el backend avanza el paginador), sin el detalle
+ * por interfaz de Junos y sin saltos: lo aprobado es exactamente lo enviado.
+ */
+export function agentDiscoveryPlan(vendor: TopoVendor, sources: { routing: boolean; mac: boolean; ports: boolean }): string[] {
+  const addr = ADDRESS_COMMANDS[vendor];
+  return [
+    ...NEIGHBOR_COMMANDS[vendor],
+    ...(sources.routing ? [...ROUTING_COMMANDS[vendor], ...(addr && ROUTING_COMMANDS[vendor].length ? [addr] : [])] : []),
+    ...(sources.ports ? PORT_COMMANDS[vendor] : []),
+    ...(sources.mac ? MAC_COMMANDS[vendor] : []),
+  ];
+}
+
+/** Lo que el backend leyó de cada comando del plan (`cut`: lectura cortada o no enviada). */
+export interface AgentRead {
+  cmd: string;
+  out: string;
+  cut: boolean;
+}
+
+/**
+ * Lee las salidas de un plan de agente con los mismos parsers del botón y arma lo descubierto. `name`,
+ * `ip`: identidad de la pestaña cuando el prompt no se reconoce. Devuelve un error si el prompt muestra
+ * un equipo de otro fabricante (el plan no le corresponde: no se suma nada).
+ */
+export function readAgentDiscovery(
+  vendor: TopoVendor,
+  reads: AgentRead[],
+  tab: { name: string; ip?: string },
+  lookupOui: OuiLookup | undefined,
+): { device: Discovered; l2Off: boolean; partial: boolean } | { error: string } {
+  const by = (cmds: string[]) => reads.filter((r) => cmds.includes(r.cmd)).map((r) => ({ ...r, out: stripPager(r.out) }));
+  const nb = by(NEIGHBOR_COMMANDS[vendor]);
+  const seen = nb.length && nb[0].out.trim() ? vendorFromPrompt(nb[0].out) : null;
+  if (seen && seen !== vendor) return { error: `El prompt muestra un equipo ${seen} y se enviaron comandos de ${vendor}: no se sumó nada. Ajusta el resaltado de la sesión o descubre desde Herramientas › Topología.` };
+  const neighbors = parseNeighbors(vendor, nb.map((r) => r.out));
+  const rt = by(ROUTING_COMMANDS[vendor]);
+  const r = rt.length ? parseRoutingNeighbors(rt.map((x) => ({ cmd: x.cmd, out: x.out }))) : { neighbors: [], selfAddrs: [] as string[] };
+  const addrCmd = ADDRESS_COMMANDS[vendor];
+  const addrOut = addrCmd ? by([addrCmd]) : [];
+  const addrs = rt.length ? [...r.selfAddrs, ...parseOwnAddresses(addrOut.map((x) => x.out))] : undefined;
+  const pt = by(PORT_COMMANDS[vendor]);
+  const ports = pt.length ? parsePortInfo(pt.map((x) => x.out)) : undefined;
+  const mc = by(MAC_COMMANDS[vendor]);
+  // La tabla MAC es una foto que reemplaza a la anterior: una cortada no la reemplaza.
+  const macs = mc.length && lookupOui && !mc.some((x) => x.cut) ? buildMacPorts(mc.map((x) => ({ cmd: x.cmd, out: x.out })), lookupOui) : undefined;
+  const outs = reads.map((x) => stripPager(x.out));
+  const prompt = [...outs].reverse().map((o) => (o.trim() ? promptName(o) : null)).find(Boolean);
+  return {
+    device: { name: prompt ?? tab.name, ip: tab.ip, neighbors, routing: r.neighbors, ports, addrs, macs, complete: completeProtos(vendor, nb) },
+    l2Off: nb.length > 0 && nb.every((x) => isCliError(x.out)),
+    partial: reads.some((x) => x.cut),
+  };
+}
+
+/** Resumen de lo que cambió con una fusión (para el agente): equipos y enlaces nuevos y retirados. */
+export function mergeSummary(before: Topology, after: Topology) {
+  const d = diffTopology(before, after);
+  const name = (id: string) => after.nodes.find((n) => n.id === id)?.name ?? id;
+  const link = (l: TopoLink) => ({ a: name(l.a), aPort: l.aPort, b: name(l.b), bPort: l.bPort, proto: l.proto });
+  return { addedNodes: d.addedNodes.map(name), addedLinks: d.addedLinks.map(link), stale: Math.max(0, newlyStale(before, after)) };
 }

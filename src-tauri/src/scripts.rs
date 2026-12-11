@@ -267,11 +267,18 @@ pub struct Target {
     pub conn: String,
     pub info: Value,
     io: Mutex<Io>,
+    /// Mientras corre el script, la lectura de la sesión no se pausa por la interfaz.
+    _hold: Option<crate::connection::TapHold>,
 }
 
 impl Target {
     pub fn new(name: String, conn: String, info: Value, rx: Receiver<String>) -> Self {
-        Target { name, conn, info, io: Mutex::new(Io { rx, pending: String::new(), line: LineState::default() }) }
+        Target { name, conn, info, io: Mutex::new(Io { rx, pending: String::new(), line: LineState::default() }), _hold: None }
+    }
+
+    fn holding(mut self, hold: crate::connection::TapHold) -> Self {
+        self._hold = Some(hold);
+        self
     }
 }
 
@@ -1161,6 +1168,11 @@ impl ScriptRunner {
         )
     }
 
+    /// Scripts en ejecución.
+    pub fn active(&self) -> usize {
+        lock(&self.running).len()
+    }
+
     /// Ejecución que tiene tomada la sesión, si hay una.
     pub fn owner(&self, conn: &str) -> Option<String> {
         lock(&self.owners).get(conn).cloned()
@@ -1194,7 +1206,8 @@ impl ScriptRunner {
                 }
                 let platform = t.platform.clone().or(s.platform.clone());
                 let info = json!({"name": name, "type": s.session_type, "host": s.host, "port": s.port, "platform": platform});
-                targets.push(Target::new(name, t.conn.clone(), info, rx));
+                let (rx, hold) = rx.split();
+                targets.push(Target::new(name, t.conn.clone(), info, rx).holding(hold));
             }
         }
 
@@ -1714,7 +1727,7 @@ mod tests {
         std::thread::sleep(Duration::from_millis(100));
         b.stop.store(true, Ordering::SeqCst);
         assert_eq!(h.join().unwrap()["code"], "cancelled");
-        assert!(start.elapsed() < Duration::from_secs(2));
+        assert!(start.elapsed() < Duration::from_secs(20), "no esperó los 60 s del plazo");
     }
 
     #[test]

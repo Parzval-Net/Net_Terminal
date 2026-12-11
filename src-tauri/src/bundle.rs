@@ -83,19 +83,21 @@ pub const VAULT_NEEDED: &str =
 /// sensibles que vienen apagadas (API local, servidores, algoritmos legacy, bloqueo de la bóveda),
 /// rutas locales, datos del equipo y lo que se exporta aparte o no tiene sentido en otro equipo.
 /// La interfaz tiene la misma lista (`src/lib/bundle.ts`); una prueba de Node exige que coincidan.
-pub const SETTINGS_EXCLUDED: [&str; 35] = [
+pub const SETTINGS_EXCLUDED: [&str; 36] = [
     // API local (MCP): token, encendido, puerto, aprobación y solo lectura.
     "mcpToken",
     "mcpEnabled",
     "mcpPort",
     "mcpApproval",
     "mcpReadOnly",
-    // Permisos de agentes: visibilidad, sesiones marcadas, datos legibles, auditoría y ventana de consultas.
+    // Permisos de agentes: visibilidad, sesiones marcadas, datos legibles, auditoría, ventana de consultas
+    // y acciones fuera de la terminal (topología, CLI Lab y notas).
     "mcpVisibility",
     "mcpMarked",
     "mcpScopes",
     "mcpAudit",
     "mcpWindowMin",
+    "mcpActions",
     // Servidores integrados y receptor de traps.
     "tftpPort",
     "httpPort",
@@ -511,6 +513,7 @@ pub fn clean_session(mut s: Session, index: usize, w: &mut Vec<String>) -> Optio
     s.identity_file = s.identity_file.as_deref().and_then(clean_path);
     let token = |v: &str, max: usize| v.len() <= max && v.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
     s.highlight = pick(s.highlight.take(), |v| token(v, 40));
+    s.term_theme = pick(s.term_theme.take(), crate::models::valid_theme_id);
     s.platform = pick(s.platform.take(), |v| token(v, 40));
     s.encoding = pick(s.encoding.take(), |v| token(v, 20));
     s.newline = pick(s.newline.take(), |v| matches!(v, "cr" | "lf" | "crlf"));
@@ -1659,6 +1662,11 @@ mod tests {
         assert!(clean_session(raw(json!({"name": "l", "type": "local"})), 5, &mut w).is_none());
         let (id, _, _) = clean_session(raw(json!({"id": "hop:1|x", "name": "r", "type": "ssh", "host": "192.0.2.4"})), 6, &mut w).unwrap();
         assert_eq!(id, "bundle-6", "id reservado de la bóveda");
+        // Esquema de color de la sesión: se conserva un id válido y se descarta lo demás.
+        let (_, s, _) = clean_session(raw(json!({"name": "p", "type": "ssh", "host": "192.0.2.5", "term_theme": " produccion "})), 7, &mut w).unwrap();
+        assert_eq!(s.term_theme.as_deref(), Some("produccion"));
+        let (_, s, _) = clean_session(raw(json!({"name": "p", "type": "ssh", "host": "192.0.2.5", "term_theme": "x;} body{"})), 8, &mut w).unwrap();
+        assert!(s.term_theme.is_none());
     }
 
     #[test]

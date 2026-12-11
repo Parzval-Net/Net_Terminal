@@ -183,17 +183,19 @@ export const StatusBar = memo(function StatusBar({
           disabled={!connected && !logging}
           aria-describedby={!connected && !logging ? logHintId : undefined}
           title={
-            logging
+            logging && state.logError
+              ? `No se puede grabar en ${state.logPath} (${state.logError}). Se reintenta solo; clic para detener`
+              : logging
               ? `Grabando en ${state.logPath}. Clic para detener`
               : connected
                 ? "Sin log: clic para grabar la sesión en un archivo de texto"
                 : "Conecta la sesión para grabar un log"
           }
-          aria-label={logging ? "REC: grabando log, detener" : "Sin log: grabar log"}
+          aria-label={logging && state.logError ? "Log con error de escritura, detener" : logging ? "REC: grabando log, detener" : "Sin log: grabar log"}
           className={logging ? "!text-danger font-semibold tracking-wide" : ""}
         >
           {logging ? <span aria-hidden className="w-2 h-2 rounded-full bg-danger" /> : <Circle size={11} aria-hidden />}
-          {logging ? "REC" : <span className="hidden @[36rem]:inline">Sin log</span>}
+          {logging ? (state.logError ? "REC ⚠ sin grabar" : "REC") : <span className="hidden @[36rem]:inline">Sin log</span>}
           {!connected && !logging && (
             <span id={logHintId} className="sr-only">
               Conecta la sesión para grabar un log

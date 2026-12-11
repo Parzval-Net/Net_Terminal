@@ -491,6 +491,9 @@ struct AppendState {
     writers: usize,
     /// Ya se escribió el bloque de cierre: nada más se escribe y `open_append` no lo reutiliza.
     closed: bool,
+    /// Error del vaciado en segundo plano (disco lleno, sin permiso): se informa en la próxima
+    /// escritura del log, que avisa a la interfaz.
+    failed: Option<String>,
 }
 
 /// Tope del búfer de un log cifrado antes de escribir un bloque.
@@ -589,12 +592,16 @@ impl Appender {
         let mut st = self.0.lock().unwrap_or_else(|e| e.into_inner());
         st.pending.extend_from_slice(plain);
         st.since.get_or_insert_with(Instant::now);
+        let failed = st.failed.take();
         if st.pending.len() >= BUF_MAX {
             st.flush_pending()?;
         }
         drop(st);
         start_flusher();
-        Ok(())
+        match failed {
+            Some(e) => Err(io::Error::other(e)),
+            None => Ok(()),
+        }
     }
 }
 
@@ -619,7 +626,9 @@ pub fn flush_all(older: Option<std::time::Duration>) {
             continue;
         }
         if older.is_none_or(|d| st.since.is_some_and(|s| s.elapsed() >= d)) {
-            let _ = st.flush_pending();
+            if let Err(e) = st.flush_pending() {
+                st.failed.get_or_insert_with(|| e.to_string());
+            }
         }
     }
 }
@@ -757,7 +766,7 @@ pub fn open_append(phys: &Path, dk: Option<&DataKey>, mode: OpenMode) -> io::Res
             file.write_all(&h)?;
             let mut head = [0u8; AAD_HEAD];
             head.copy_from_slice(&h[..AAD_HEAD]);
-            AppendState { file, fk, head, counter: 0, len: HEADER_LEN as u64, pending: Vec::new(), since: None, writers: 1, closed: false }
+            AppendState { file, fk, head, counter: 0, len: HEADER_LEN as u64, pending: Vec::new(), since: None, writers: 1, closed: false, failed: None }
         }
     };
     let had = st.counter > 0;
@@ -857,7 +866,7 @@ fn resume_state(mut file: File, flen: u64, dk: &DataKey) -> io::Result<Option<Ap
     };
     file.set_len(cut_at)?;
     file.seek(SeekFrom::Start(cut_at))?;
-    Ok(Some(AppendState { file, fk, head, counter, len: cut_at, pending: Vec::new(), since: None, writers: 1, closed: false }))
+    Ok(Some(AppendState { file, fk, head, counter, len: cut_at, pending: Vec::new(), since: None, writers: 1, closed: false, failed: None }))
 }
 
 // ---------- Estado de la carpeta cifrada ----------
@@ -1042,6 +1051,19 @@ pub fn write_atomic(p: &Path, data: &[u8]) -> Result<(), String> {
             let dk = sh.key().map_err(|e| e.to_string())?;
             let enc = encrypt_all(&dk, data).map_err(|e| e.to_string())?;
             seal::write_atomic(&phys, &enc)
+        }
+    }
+}
+
+/// Creación sin reemplazo (`seal::write_new`), cifrada si corresponde: falla con
+/// `seal::ALREADY_EXISTS` si el archivo físico ya existe.
+pub fn write_new(p: &Path, data: &[u8]) -> Result<(), String> {
+    match target(p) {
+        None => seal::write_new(p, data),
+        Some((sh, phys)) => {
+            let dk = sh.key().map_err(|e| e.to_string())?;
+            let enc = encrypt_all(&dk, data).map_err(|e| e.to_string())?;
+            seal::write_new(&phys, &enc)
         }
     }
 }

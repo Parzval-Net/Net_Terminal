@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { failText } from "../../lib/errors";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
@@ -151,18 +152,22 @@ export function FileManager({ terminals, settings: s, refreshRunning, onConfirm,
   // Un archivo borrado (aquí o en la carpeta) deja de estar seleccionado: "Enviar" no arma un copy de algo que no existe.
   const loadLocal = useCallback(
     () =>
-      invoke<[string, number][]>("tftp_files").then((l) => {
-        setLocal(l);
-        setSelLocal((sel) => keepPresent(sel, l.map(([n]) => n)));
-      }),
+      invoke<[string, number][]>("tftp_files")
+        .then((l) => {
+          setLocal(l);
+          setSelLocal((sel) => keepPresent(sel, l.map(([n]) => n)));
+        })
+        .catch((e) => setError(failText("leer la carpeta compartida", e))),
     [],
   );
   useEffect(() => {
     loadLocal();
-    invoke<{ name: string; ip: string }[]>("local_ips").then((l) => {
-      setIps(l);
-      setIp((cur) => cur || l[0]?.ip || "");
-    });
+    invoke<{ name: string; ip: string }[]>("local_ips")
+      .then((l) => {
+        setIps(l);
+        setIp((cur) => cur || l[0]?.ip || "");
+      })
+      .catch((e) => setError(failText("leer las IP de este equipo", e)));
   }, [loadLocal]);
 
   // Eventos: salida de comandos en el equipo y progreso de transferencias.
@@ -679,7 +684,10 @@ export function FileManager({ terminals, settings: s, refreshRunning, onConfirm,
                   message: "Solo se borra la copia en este PC.",
                   label: "Eliminar",
                   danger: true,
-                  action: () => invoke("tftp_delete", { name }).then(loadLocal),
+                  action: () =>
+                    invoke("tftp_delete", { name })
+                      .then(loadLocal)
+                      .catch((e) => setError(failText(`eliminar ${name}`, e))),
                 })
               }
             />

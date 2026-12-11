@@ -6,6 +6,9 @@ import type { MonitorTarget } from "./monitors";
 import type { DeviceInfoMap } from "./lifecycle";
 import type { TopoSnapshot, TopoSources, Topology } from "./topology";
 import type { SnmpProfile } from "./snmp";
+import type { TermPreset } from "./theme";
+import { canonicalThemeId } from "./themeAlias";
+import { validSchemes } from "./termSchemes";
 import { type GhostColor, type GhostStyle, type ListKey, SUGGEST_DEFAULT, migrateSuggest } from "./suggest";
 
 export type ModuleId = "monitor" | "diag" | "topology" | "subnet" | "perf" | "transfer" | "syslog" | "plugins" | "backup" | "snmp" | "logsearch" | "audit";
@@ -35,8 +38,18 @@ export interface Settings {
   /** Pestañas arriba (por defecto) o en una columna a la izquierda. */
   tabLayout: TabLayout;
   terminalTheme: string;
+  /** Con `terminalTheme` en "auto": esquema con la interfaz clara y con la oscura ("auto" = el predeterminado de cada modo). */
+  terminalThemeLight: string;
+  terminalThemeDark: string;
+  /** Razón de contraste mínima que xterm exige entre texto y fondo (1 = desactivado; ver MIN_CONTRAST_VALUES en theme.ts). */
+  terminalMinContrast: number;
+  /** Esquemas de color propios de la terminal (máx. 50; ver lib/termSchemes.ts). Se elige uno con `terminalTheme` por su id. */
+  terminalSchemes: TermPreset[];
   fontFamily: string;
   fontSize: number;
+  /** Grosor del texto normal y de la negrita (100..900; 400 y 700 equivalen a normal y bold de xterm). */
+  fontWeight: number;
+  fontWeightBold: number;
   lineHeight: number;
   cursorStyle: "block" | "bar" | "underline";
   cursorBlink: boolean;
@@ -98,6 +111,11 @@ export interface Settings {
   mcpAudit: boolean;
   /** Duración por defecto de la ventana de consultas (5, 15 o 60 minutos). */
   mcpWindowMin: number;
+  /**
+   * Acciones de agentes fuera de la terminal: descubrir topología, ejecutar procedimientos guardados de
+   * CLI Lab y crear o ampliar notas, siempre con aprobación (apagado por defecto).
+   */
+  mcpActions: boolean;
   modules: Record<ModuleId, boolean>;
   monitors: MonitorTarget[];
   tftpPort: number;
@@ -158,8 +176,14 @@ export const defaultSettings: Settings = {
   appTheme: "system",
   tabLayout: "horizontal",
   terminalTheme: "auto",
+  terminalThemeLight: "auto",
+  terminalThemeDark: "auto",
+  terminalMinContrast: 1,
+  terminalSchemes: [],
   fontFamily: "",
   fontSize: 13,
+  fontWeight: 400,
+  fontWeightBold: 700,
   lineHeight: 1.15,
   cursorStyle: "block",
   cursorBlink: true,
@@ -203,6 +227,7 @@ export const defaultSettings: Settings = {
   mcpScopes: { logs: true, backups: true, notes: true },
   mcpAudit: false,
   mcpWindowMin: 15,
+  mcpActions: false,
   modules: { monitor: true, diag: true, topology: true, subnet: true, perf: true, transfer: true, syslog: true, plugins: true, backup: true, snmp: true, logsearch: true, audit: true },
   monitors: [],
   tftpPort: 69,
@@ -271,6 +296,10 @@ export function mergeSettings(loaded: unknown): Settings {
         return s && topo && typeof s.id === "string" && typeof s.name === "string" ? [{ ...s, topo, ts: Number(s.ts) || 0 }] : [];
       })
     : [];
+  // Esquemas propios: solo colores hexadecimales y claves conocidas (settings.json puede venir editado a mano).
+  out.terminalSchemes = validSchemes(out.terminalSchemes);
+  // Esquemas retirados de la galería: pasan al claro que los reemplaza (ver themeAlias.ts).
+  for (const k of ["terminalTheme", "terminalThemeLight", "terminalThemeDark"]) if (typeof out[k] === "string") out[k] = canonicalThemeId(out[k] as string);
   // Reglas propias duplicadas (un esquema copiado dos veces): se conserva la primera de cada una.
   out.customRules = Array.isArray(out.customRules) ? uniqueRules((out.customRules as unknown[]).filter((r): r is HlRule => isObj(r) && typeof r.pattern === "string")) : [];
   out.deviceInfo = Object.fromEntries(

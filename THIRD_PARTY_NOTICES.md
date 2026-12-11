@@ -2,13 +2,13 @@
 
 NetTerminal incluye las bibliotecas de terceros listadas abajo. Cada una se distribuye bajo su propia licencia, que no cambia por la licencia de NetTerminal ([LICENSE.md](LICENSE.md)).
 
-Generado con `node scripts/licenses/generar-avisos.mjs` a partir de `package-lock.json` (dependencias de producción) y de `src-tauri/Cargo.lock` (crates enlazados en la app, todas las plataformas). 129 paquetes de npm y 604 crates de Rust.
+Generado con `node scripts/licenses/generar-avisos.mjs` a partir de `package-lock.json` (dependencias de producción) y de `src-tauri/Cargo.lock` (crates enlazados en la app, todas las plataformas). 129 paquetes de npm y 606 crates de Rust.
 
 ## Resumen por licencia
 
 | Licencia | Paquetes |
 | --- | --- |
-| MIT OR Apache-2.0 | 281 |
+| MIT OR Apache-2.0 | 283 |
 | MIT | 213 |
 | Apache-2.0 OR MIT | 59 |
 | ISC | 37 |
@@ -172,7 +172,7 @@ Generado con `node scripts/licenses/generar-avisos.mjs` a partir de `package-loc
 | layout-base | 1.0.2 | MIT | https://github.com/iVis-at-Bilkent/layout-base |
 | layout-base | 2.0.1 | MIT | https://github.com/iVis-at-Bilkent/layout-base |
 | lodash-es | 4.18.1 | MIT | https://github.com/lodash/lodash |
-| lucide-react | 1.87.0 | ISC | https://github.com/lucide-icons/lucide |
+| lucide-react | 1.89.0 | ISC | https://github.com/lucide-icons/lucide |
 | marked | 16.4.2 | MIT | https://github.com/markedjs/marked |
 | mermaid | 12.4.1 | MIT | https://github.com/mermaid-js/mermaid |
 | package-manager-detector | 1.9.0 | MIT | https://github.com/antfu-collective/package-manager-detector |
@@ -211,9 +211,9 @@ Generado con `node scripts/licenses/generar-avisos.mjs` a partir de `package-loc
 | async-executor | 1.14.1 | Apache-2.0 OR MIT | https://github.com/smol-rs/async-executor |
 | async-io | 2.6.0 | Apache-2.0 OR MIT | https://github.com/smol-rs/async-io |
 | async-lock | 3.5.0 | Apache-2.0 OR MIT | https://github.com/smol-rs/async-lock |
-| async-process | 2.5.0 | Apache-2.0 OR MIT | https://github.com/smol-rs/async-process |
+| async-process | 2.6.0 | Apache-2.0 OR MIT | https://github.com/smol-rs/async-process |
 | async-recursion | 1.2.0 | MIT OR Apache-2.0 | https://github.com/dcchut/async-recursion |
-| async-signal | 0.2.14 | Apache-2.0 OR MIT | https://github.com/smol-rs/async-signal |
+| async-signal | 0.2.15 | Apache-2.0 OR MIT | https://github.com/smol-rs/async-signal |
 | async-task | 4.8.0 | Apache-2.0 OR MIT | https://github.com/smol-rs/async-task |
 | async-trait | 0.1.92 | MIT OR Apache-2.0 | https://github.com/dtolnay/async-trait |
 | atk | 0.19.0 | MIT | https://github.com/gtk-rs/gtk3-rs |
@@ -228,7 +228,7 @@ Generado con `node scripts/licenses/generar-avisos.mjs` a partir de `package-loc
 | bitflags | 2.13.2 | MIT OR Apache-2.0 | https://github.com/bitflags/bitflags |
 | blake2 | 0.11.0 | MIT OR Apache-2.0 | https://github.com/RustCrypto/hashes |
 | block-buffer | 0.10.4 | MIT OR Apache-2.0 | https://github.com/RustCrypto/utils |
-| block-buffer | 0.12.1 | MIT OR Apache-2.0 | https://github.com/RustCrypto/utils |
+| block-buffer | 0.12.2 | MIT OR Apache-2.0 | https://github.com/RustCrypto/utils |
 | block-padding | 0.3.3 | MIT OR Apache-2.0 | https://github.com/RustCrypto/utils |
 | block-padding | 0.4.2 | MIT OR Apache-2.0 | https://github.com/RustCrypto/utils |
 | block2 | 0.6.2 | MIT | https://github.com/madsmtm/objc2 |
@@ -258,9 +258,9 @@ Generado con `node scripts/licenses/generar-avisos.mjs` a partir de `package-loc
 | chunked_transfer | 1.5.0 | MIT OR Apache-2.0 | https://github.com/frewsxcv/rust-chunked-transfer |
 | cipher | 0.4.4 | MIT OR Apache-2.0 | https://github.com/RustCrypto/traits |
 | cipher | 0.5.2 | MIT OR Apache-2.0 | https://github.com/RustCrypto/traits |
-| clipboard-win | 5.4.3 | BSL-1.0 | https://github.com/DoumanAsh/clipboard-win |
+| clipboard-win | 5.5.0 | BSL-1.0 | https://github.com/DoumanAsh/clipboard-win |
 | cmov | 0.5.4 | Apache-2.0 OR MIT | https://github.com/RustCrypto/utils |
-| combine | 4.6.9 | MIT | https://github.com/Marwes/combine |
+| combine | 4.6.10 | MIT | https://github.com/Marwes/combine |
 | concurrent-queue | 2.5.0 | Apache-2.0 OR MIT | https://github.com/smol-rs/concurrent-queue |
 | const-oid | 0.10.3 | Apache-2.0 OR MIT | https://github.com/RustCrypto/formats |
 | constant_time_eq | 0.6.2 | CC0-1.0 OR MIT-0 OR Apache-2.0 | https://codeberg.org/cesarb/constant_time_eq |
@@ -272,7 +272,7 @@ Generado con `node scripts/licenses/generar-avisos.mjs` a partir de `package-loc
 | core-graphics-types | 0.2.0 | MIT OR Apache-2.0 | https://github.com/servo/core-foundation-rs |
 | cpubits | 0.1.1 | MIT OR Apache-2.0 | https://github.com/RustCrypto/utils |
 | cpufeatures | 0.2.17 | MIT OR Apache-2.0 | https://github.com/RustCrypto/utils |
-| cpufeatures | 0.3.1 | MIT OR Apache-2.0 | https://github.com/RustCrypto/utils |
+| cpufeatures | 0.3.2 | MIT OR Apache-2.0 | https://github.com/RustCrypto/utils |
 | crc32fast | 1.5.6 | MIT OR Apache-2.0 | https://github.com/srijs/rust-crc32fast |
 | crossbeam-channel | 0.5.17 | MIT OR Apache-2.0 | https://github.com/crossbeam-rs/crossbeam |
 | crossbeam-utils | 0.8.23 | MIT OR Apache-2.0 | https://github.com/crossbeam-rs/crossbeam |
@@ -282,7 +282,7 @@ Generado con `node scripts/licenses/generar-avisos.mjs` a partir de `package-loc
 | cssparser | 0.38.0 | MPL-2.0 | https://github.com/servo/rust-cssparser |
 | cssparser-macros | 0.7.1 | MPL-2.0 | https://github.com/servo/rust-cssparser |
 | ctor | 1.0.14 | Apache-2.0 OR MIT | https://github.com/mmastrac/linktime |
-| ctutils | 0.4.8 | Apache-2.0 OR MIT | https://github.com/RustCrypto/utils |
+| ctutils | 0.4.9 | Apache-2.0 OR MIT | https://github.com/RustCrypto/utils |
 | darling | 0.24.1 | MIT | https://github.com/TedDriggs/darling |
 | darling_core | 0.24.1 | MIT | https://github.com/TedDriggs/darling |
 | darling_macro | 0.24.1 | MIT | https://github.com/TedDriggs/darling |
@@ -352,7 +352,7 @@ Generado con `node scripts/licenses/generar-avisos.mjs` a partir de `package-loc
 | gethostname | 1.1.0 | Apache-2.0 | https://codeberg.org/swsnr/gethostname.rs |
 | getrandom | 0.2.17 | MIT OR Apache-2.0 | https://github.com/rust-random/getrandom |
 | getrandom | 0.3.4 | MIT OR Apache-2.0 | https://github.com/rust-random/getrandom |
-| getrandom | 0.4.3 | MIT OR Apache-2.0 | https://github.com/rust-random/getrandom |
+| getrandom | 0.4.4 | MIT OR Apache-2.0 | https://github.com/rust-random/getrandom |
 | gio | 0.22.11 | MIT | https://github.com/gtk-rs/gtk-rs-core |
 | gio-sys | 0.22.11 | MIT | https://github.com/gtk-rs/gtk-rs-core |
 | glib | 0.22.11 | MIT | https://github.com/gtk-rs/gtk-rs-core |
@@ -379,10 +379,10 @@ Generado con `node scripts/licenses/generar-avisos.mjs` a partir de `package-loc
 | http-body-util | 0.1.5 | MIT | https://github.com/hyperium/http-body |
 | httparse | 1.10.1 | MIT OR Apache-2.0 | https://github.com/seanmonstar/httparse |
 | httpdate | 1.0.3 | MIT OR Apache-2.0 | https://github.com/pyfisch/httpdate |
-| hybrid-array | 0.4.15 | MIT OR Apache-2.0 | https://github.com/RustCrypto/hybrid-array |
-| hyper | 1.13.0 | MIT | https://github.com/hyperium/hyper |
+| hybrid-array | 0.4.16 | MIT OR Apache-2.0 | https://github.com/RustCrypto/hybrid-array |
+| hyper | 1.13.1 | MIT | https://github.com/hyperium/hyper |
 | hyper-rustls | 0.27.10 | Apache-2.0 OR ISC OR MIT | https://github.com/rustls/hyper-rustls |
-| hyper-util | 0.1.21 | MIT | https://github.com/hyperium/hyper-util |
+| hyper-util | 0.1.22 | MIT | https://github.com/hyperium/hyper-util |
 | iana-time-zone | 0.1.65 | MIT OR Apache-2.0 | https://github.com/strawlab/iana-time-zone |
 | iana-time-zone-haiku | 0.1.2 | MIT OR Apache-2.0 | https://github.com/strawlab/iana-time-zone |
 | ico | 0.6.0 | MIT | https://github.com/mdsteele/rust-ico |
@@ -411,11 +411,11 @@ Generado con `node scripts/licenses/generar-avisos.mjs` a partir de `package-loc
 | javascriptcore-rs | 2.1.0 | MIT | https://github.com/tauri-apps/javascriptcore-rs |
 | javascriptcore-rs-sys | 2.1.0 | MIT | https://github.com/tauri-apps/javascriptcore-rs |
 | jiff | 0.2.46 | Unlicense OR MIT | https://github.com/BurntSushi/jiff |
-| jiff | 1.1.0 | Unlicense OR MIT | https://github.com/BurntSushi/jiff |
+| jiff | 1.1.1 | Unlicense OR MIT | https://github.com/BurntSushi/jiff |
 | jiff-core | 0.1.8 | Unlicense OR MIT | https://github.com/BurntSushi/jiff |
-| jiff-core | 1.1.0 | Unlicense OR MIT | https://github.com/BurntSushi/jiff |
+| jiff-core | 1.1.1 | Unlicense OR MIT | https://github.com/BurntSushi/jiff |
 | jiff-static | 0.2.46 | Unlicense OR MIT | https://github.com/BurntSushi/jiff |
-| jiff-static | 1.1.0 | Unlicense OR MIT | https://github.com/BurntSushi/jiff |
+| jiff-static | 1.1.1 | Unlicense OR MIT | https://github.com/BurntSushi/jiff |
 | jiff-tzdb | 0.1.10 | Unlicense OR MIT | https://github.com/BurntSushi/jiff |
 | jiff-tzdb | 1.0.0 | Unlicense OR MIT | https://github.com/BurntSushi/jiff |
 | jiff-tzdb-platform | 0.1.3 | Unlicense OR MIT | https://github.com/BurntSushi/jiff |
@@ -450,15 +450,15 @@ Generado con `node scripts/licenses/generar-avisos.mjs` a partir de `package-loc
 | mach2 | 0.4.3 | BSD-2-Clause OR MIT OR Apache-2.0 | https://github.com/JohnTitor/mach2 |
 | markup5ever | 0.40.0 | MIT OR Apache-2.0 | https://github.com/servo/html5ever |
 | md-5 | 0.11.0 | MIT OR Apache-2.0 | https://github.com/RustCrypto/hashes |
-| memchr | 2.8.3 | Unlicense OR MIT | https://github.com/BurntSushi/memchr |
+| memchr | 2.8.4 | Unlicense OR MIT | https://github.com/BurntSushi/memchr |
 | memoffset | 0.9.1 | MIT | https://github.com/Gilnaa/memoffset |
 | mime | 0.3.18 | MIT OR Apache-2.0 | https://github.com/hyperium/mime |
-| minisign-verify | 0.3.0 | MIT | https://github.com/jedisct1/rust-minisign-verify |
+| minisign-verify | 0.3.1 | MIT | https://github.com/jedisct1/rust-minisign-verify |
 | miniz_oxide | 0.8.9 | MIT OR Zlib OR Apache-2.0 | https://github.com/Frommi/miniz_oxide/tree/master/miniz_oxide |
 | miniz_oxide | 0.9.1 | MIT OR Zlib OR Apache-2.0 | https://github.com/Frommi/miniz_oxide/tree/master/miniz_oxide |
 | mio | 1.2.5 | MIT | https://github.com/tokio-rs/mio |
 | moxcms | 0.8.1 | BSD-3-Clause OR Apache-2.0 | https://github.com/awxkee/moxcms |
-| muda | 0.22.1 | Apache-2.0 OR MIT | https://github.com/tauri-apps/muda |
+| muda | 0.22.2 | Apache-2.0 OR MIT | https://github.com/tauri-apps/muda |
 | ndk | 0.9.0 | MIT OR Apache-2.0 | https://github.com/rust-mobile/ndk |
 | ndk-context | 0.1.1 | MIT OR Apache-2.0 | https://github.com/rust-windowing/android-ndk-rs |
 | ndk-sys | 0.6.0+11769913 | MIT OR Apache-2.0 | https://github.com/rust-mobile/ndk |
@@ -538,7 +538,7 @@ Generado con `node scripts/licenses/generar-avisos.mjs` a partir de `package-loc
 | quick-xml | 0.42.0 | MIT | https://github.com/tafia/quick-xml |
 | quote | 1.0.47 | MIT OR Apache-2.0 | https://github.com/dtolnay/quote |
 | r-efi | 5.3.0 | MIT OR Apache-2.0 OR LGPL-2.1-or-later | https://github.com/r-efi/r-efi |
-| r-efi | 6.0.0 | MIT OR Apache-2.0 OR LGPL-2.1-or-later | https://github.com/r-efi/r-efi |
+| r-efi | 7.2.0 | MIT OR Apache-2.0 OR LGPL-2.1-or-later | https://github.com/r-efi/r-efi |
 | rand | 0.8.8 | MIT OR Apache-2.0 | https://github.com/rust-random/rand |
 | rand_chacha | 0.3.1 | MIT OR Apache-2.0 | https://github.com/rust-random/rand |
 | rand_core | 0.6.4 | MIT OR Apache-2.0 | https://github.com/rust-random/rand |
@@ -553,7 +553,7 @@ Generado con `node scripts/licenses/generar-avisos.mjs` a partir de `package-loc
 | reqwest | 0.13.5 | MIT OR Apache-2.0 | https://github.com/seanmonstar/reqwest |
 | rfd | 0.18.0 | MIT | https://github.com/PolyMeilex/rfd |
 | ring | 0.17.14 | Apache-2.0 AND ISC | https://github.com/briansmith/ring |
-| rustc-hash | 2.1.3 | Apache-2.0 OR MIT | https://github.com/rust-lang/rustc-hash |
+| rustc-hash | 2.1.4 | Apache-2.0 OR MIT | https://github.com/rust-lang/rustc-hash |
 | rustix | 1.1.6 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | https://github.com/bytecodealliance/rustix |
 | rustls | 0.23.48 | Apache-2.0 OR ISC OR MIT | https://github.com/rustls/rustls |
 | rustls-native-certs | 0.8.5 | Apache-2.0 OR ISC OR MIT | https://github.com/rustls/rustls-native-certs |
@@ -563,7 +563,7 @@ Generado con `node scripts/licenses/generar-avisos.mjs` a partir de `package-loc
 | rustls-webpki | 0.103.17 | ISC | https://github.com/rustls/webpki |
 | rustversion | 1.0.23 | MIT OR Apache-2.0 | https://github.com/dtolnay/rustversion |
 | same-file | 1.0.6 | Unlicense/MIT | https://github.com/BurntSushi/same-file |
-| schannel | 0.1.30 | MIT | https://github.com/steffengy/schannel-rs |
+| schannel | 0.1.31 | MIT | https://github.com/steffengy/schannel-rs |
 | schemars | 0.8.22 | MIT | https://github.com/GREsau/schemars |
 | schemars | 0.9.0 | MIT | https://github.com/GREsau/schemars |
 | schemars | 1.2.3 | MIT | https://github.com/GREsau/schemars |
@@ -575,17 +575,17 @@ Generado con `node scripts/licenses/generar-avisos.mjs` a partir de `package-loc
 | security-framework-sys | 2.17.0 | MIT OR Apache-2.0 | https://github.com/kornelski/rust-security-framework |
 | selectors | 0.41.0 | MPL-2.0 | https://github.com/servo/stylo |
 | semver | 1.0.28 | MIT OR Apache-2.0 | https://github.com/dtolnay/semver |
-| serde | 1.0.229 | MIT OR Apache-2.0 | https://github.com/serde-rs/serde |
-| serde_core | 1.0.229 | MIT OR Apache-2.0 | https://github.com/serde-rs/serde |
-| serde_derive | 1.0.229 | MIT OR Apache-2.0 | https://github.com/serde-rs/serde |
+| serde | 1.0.230 | MIT OR Apache-2.0 | https://github.com/serde-rs/serde |
+| serde_core | 1.0.230 | MIT OR Apache-2.0 | https://github.com/serde-rs/serde |
+| serde_derive | 1.0.230 | MIT OR Apache-2.0 | https://github.com/serde-rs/serde |
 | serde_derive_internals | 0.29.1 | MIT OR Apache-2.0 | https://github.com/serde-rs/serde |
-| serde_json | 1.0.154 | MIT OR Apache-2.0 | https://github.com/serde-rs/json |
+| serde_json | 1.0.157 | MIT OR Apache-2.0 | https://github.com/serde-rs/json |
 | serde_repr | 0.1.21 | MIT OR Apache-2.0 | https://github.com/dtolnay/serde-repr |
 | serde_spanned | 1.1.3 | MIT OR Apache-2.0 | https://github.com/toml-rs/toml |
 | serde_with | 3.25.0 | MIT OR Apache-2.0 | https://github.com/jonasbb/serde_with/ |
 | serde_with_macros | 3.25.0 | MIT OR Apache-2.0 | https://github.com/jonasbb/serde_with/ |
 | serde-untagged | 0.1.9 | MIT OR Apache-2.0 | https://github.com/dtolnay/serde-untagged |
-| serial2 | 0.2.39 | BSD-2-Clause OR Apache-2.0 | https://github.com/de-vri-es/serial2-rs |
+| serial2 | 0.2.40 | BSD-2-Clause OR Apache-2.0 | https://github.com/de-vri-es/serial2-rs |
 | serialize-to-javascript | 0.1.2 | MIT OR Apache-2.0 | https://github.com/chippers/serialize-to-javascript |
 | serialize-to-javascript-impl | 0.1.2 | MIT OR Apache-2.0 | https://github.com/chippers/serialize-to-javascript |
 | serialport | 4.10.1 | MPL-2.0 | https://github.com/serialport/serialport-rs |
@@ -596,11 +596,11 @@ Generado con `node scripts/licenses/generar-avisos.mjs` a partir de `package-loc
 | sha2 | 0.11.3 | MIT OR Apache-2.0 | https://github.com/RustCrypto/hashes |
 | shared_library | 0.1.9 | Apache-2.0/MIT | https://github.com/tomaka/shared_library/ |
 | shell-words | 1.1.1 | MIT/Apache-2.0 | https://github.com/tmiasko/shell-words |
-| signal-hook-registry | 1.4.8 | MIT OR Apache-2.0 | https://github.com/vorner/signal-hook |
-| simd_cesu8 | 1.2.0 | Apache-2.0 OR MIT | https://github.com/seancroach/simd_cesu8 |
+| signal-hook-registry | 1.4.9 | MIT OR Apache-2.0 | https://github.com/vorner/signal-hook |
+| simd_cesu8 | 1.2.1 | Apache-2.0 OR MIT | https://github.com/seancroach/simd_cesu8 |
 | simd-adler32 | 0.3.10 | MIT | https://github.com/mcountryman/simd-adler32 |
 | simdutf8 | 0.1.5 | MIT OR Apache-2.0 | https://github.com/rusticstuff/simdutf8 |
-| siphasher | 1.0.4 | MIT OR Apache-2.0 | https://github.com/jedisct1/rust-siphash |
+| siphasher | 1.0.5 | MIT OR Apache-2.0 | https://github.com/jedisct1/rust-siphash |
 | slab | 0.4.12 | MIT | https://github.com/tokio-rs/slab |
 | smallvec | 1.16.6 | MIT OR Apache-2.0 | https://github.com/smallvec/smallvec |
 | socket2 | 0.6.5 | MIT OR Apache-2.0 | https://github.com/rust-lang/socket2 |
@@ -616,9 +616,9 @@ Generado con `node scripts/licenses/generar-avisos.mjs` a partir de `package-loc
 | swift-rs | 1.0.9 | MIT OR Apache-2.0 | https://github.com/Brendonovich/swift-rs |
 | syn | 2.0.119 | MIT OR Apache-2.0 | https://github.com/dtolnay/syn |
 | syn | 3.0.10 | MIT OR Apache-2.0 | https://github.com/dtolnay/syn |
-| sync_wrapper | 1.0.2 | Apache-2.0 | https://github.com/Actyx/sync_wrapper |
+| sync_wrapper | 1.0.3 | Apache-2.0 | https://github.com/Actyx/sync_wrapper |
 | synstructure | 0.14.0 | MIT | https://github.com/mystor/synstructure |
-| system-configuration | 0.7.0 | MIT OR Apache-2.0 | https://github.com/mullvad/system-configuration-rs |
+| system-configuration | 0.8.0 | MIT OR Apache-2.0 | https://github.com/mullvad/system-configuration-rs |
 | system-configuration-sys | 0.6.0 | MIT OR Apache-2.0 | https://github.com/mullvad/system-configuration-rs |
 | tao | 0.38.0 | Apache-2.0 | https://github.com/tauri-apps/tao |
 | tao-macros | 0.1.4 | MIT OR Apache-2.0 | https://github.com/tauri-apps/tao |
@@ -671,7 +671,7 @@ Generado con `node scripts/licenses/generar-avisos.mjs` a partir de `package-loc
 | uds_windows | 1.2.1 | MIT | https://github.com/haraldh/rust_uds_windows |
 | unescaper | 0.1.10 | MIT OR GPL-3.0-only | https://github.com/hack-ink/unescaper |
 | unicode-ident | 1.0.27 | (MIT OR Apache-2.0) AND Unicode-3.0 | https://github.com/dtolnay/unicode-ident |
-| unicode-segmentation | 1.13.3 | MIT OR Apache-2.0 | https://github.com/unicode-rs/unicode-segmentation |
+| unicode-segmentation | 1.14.0 | MIT OR Apache-2.0 | https://github.com/unicode-rs/unicode-segmentation |
 | universal-hash | 0.6.1 | MIT OR Apache-2.0 | https://github.com/RustCrypto/traits |
 | untrusted | 0.9.0 | ISC | https://github.com/briansmith/untrusted |
 | url | 2.5.9 | MIT OR Apache-2.0 | https://github.com/servo/rust-url |
@@ -742,8 +742,10 @@ Generado con `node scripts/licenses/generar-avisos.mjs` a partir de `package-loc
 | windows-link | 0.101.0 | MIT OR Apache-2.0 | https://github.com/microsoft/windows-rs |
 | windows-link | 0.2.1 | MIT OR Apache-2.0 | https://github.com/microsoft/windows-rs |
 | windows-numerics | 0.3.1 | MIT OR Apache-2.0 | https://github.com/microsoft/windows-rs |
-| windows-registry | 0.6.1 | MIT OR Apache-2.0 | https://github.com/microsoft/windows-rs |
+| windows-registry | 0.101.0 | MIT OR Apache-2.0 | https://github.com/microsoft/windows-rs |
+| windows-result | 0.101.0 | MIT OR Apache-2.0 | https://github.com/microsoft/windows-rs |
 | windows-result | 0.4.1 | MIT OR Apache-2.0 | https://github.com/microsoft/windows-rs |
+| windows-strings | 0.101.0 | MIT OR Apache-2.0 | https://github.com/microsoft/windows-rs |
 | windows-strings | 0.5.1 | MIT OR Apache-2.0 | https://github.com/microsoft/windows-rs |
 | windows-sys | 0.101.0 | MIT OR Apache-2.0 | https://github.com/microsoft/windows-rs |
 | windows-sys | 0.45.0 | MIT OR Apache-2.0 | https://github.com/microsoft/windows-rs |
@@ -798,6 +800,28 @@ Generado con `node scripts/licenses/generar-avisos.mjs` a partir de `package-loc
 | zvariant_derive | 5.15.1 | MIT | https://github.com/z-galaxy/zbus/ |
 | zvariant_utils | 2.1.0 | MIT | https://github.com/dbus2/zbus/ |
 | zvariant_utils | 4.2.0 | MIT | https://github.com/z-galaxy/zbus/ |
+
+## Paletas de color
+
+Los temas de terminal incluidos reproducen paletas publicadas (solo los valores de color) en los repositorios siguientes. La licencia y el copyright se tomaron del archivo LICENSE de cada uno; el texto de MIT y de Apache-2.0 está en «Textos de licencia».
+
+| Tema | Origen | Licencia | Copyright |
+| --- | --- | --- | --- |
+| Dracula | https://github.com/dracula/dracula-theme | MIT | Copyright (c) 2023 Dracula Theme |
+| Nord | https://github.com/nordtheme/nord | MIT | Copyright © 2016-present Sven Greb |
+| One Dark | https://github.com/atom/one-dark-syntax | MIT | Copyright (c) 2016 GitHub Inc. |
+| Gruvbox | https://github.com/morhetz/gruvbox | MIT/X11 | Autor: morhetz (sin línea de copyright publicada) |
+| Tokyo Night | https://github.com/folke/tokyonight.nvim | Apache-2.0 | sin titular en el texto de la licencia del repositorio |
+| Catppuccin Mocha | https://github.com/catppuccin/catppuccin | MIT | Copyright (c) 2021 Catppuccin |
+| GitHub Dark | https://github.com/primer/github-vscode-theme | MIT | Copyright (c) 2020 Primer |
+| Rosé Pine | https://github.com/rose-pine/alacritty | MIT | Copyright (c) Rosé Pine |
+| Solarized oscuro | https://github.com/altercation/solarized | MIT | Copyright (c) 2011 Ethan Schoonover |
+| Everforest oscuro | https://github.com/sainnhe/everforest | MIT | Copyright (c) 2019 sainnhe |
+
+- **Gruvbox:** El repositorio no tiene archivo LICENSE: el README declara MIT/X11 y package.json «MIT», sin línea de copyright. Se atribuye al autor que figura en colors/gruvbox.vim; si el autor publica una línea de copyright, se reemplaza aquí.
+- **Tokyo Night:** No es MIT: Apache-2.0 (texto en la sección «Textos de licencia»).
+- **Everforest oscuro:** Colores de palette.md (contraste medio). La asignación a los 16 colores ANSI es de NetTerminal.
+- **Paletas propias de NetTerminal:** NetTerminal oscuro y claro, Papel, Crema, Niebla, Menta, Clásico, Fósforo verde, Ámbar, Cálido oscuro, Producción y Laboratorio.
 
 ## Avisos de copyright
 
@@ -912,7 +936,7 @@ Líneas de copyright tomadas del archivo de licencia de cada paquete. Los paquet
 - **layout-base 1.0.2:** Copyright (c) 2019 iVis@Bilkent
 - **layout-base 2.0.1:** Copyright (c) 2019 iVis@Bilkent
 - **lodash-es 4.18.1:** Copyright OpenJS Foundation and other contributors <https://openjsf.org/>; Copyright and related rights for sample code are waived via CC0. Sample
-- **lucide-react 1.87.0:** Copyright (c) 2026 Lucide Icons and Contributors; copyright notice and this permission notice appear in all copies.; Copyright (c) 2013-present Cole Bemis
+- **lucide-react 1.89.0:** Copyright (c) 2026 Lucide Icons and Contributors; copyright notice and this permission notice appear in all copies.; Copyright (c) 2013-present Cole Bemis
 - **marked 16.4.2:** Copyright (c) 2018+, MarkedJS (https://github.com/markedjs/); Copyright (c) 2011-2018, Christopher Jeffrey (https://github.com/chjj/); Copyright © 2004, John Gruber
 - **mermaid 12.4.1:** Copyright (c) 2014 - 2022 Knut Sveidqvist
 - **package-manager-detector 1.9.0:** Copyright (c) 2020-PRESENT Anthony Fu <https://github.com/antfu>
@@ -944,9 +968,9 @@ Líneas de copyright tomadas del archivo de licencia de cada paquete. Los paquet
 - **async-executor 1.14.1:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works
 - **async-io 2.6.0:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works
 - **async-lock 3.5.0:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works
-- **async-process 2.5.0:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works
+- **async-process 2.6.0:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works
 - **async-recursion 1.2.0:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works
-- **async-signal 0.2.14:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works
+- **async-signal 0.2.15:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works
 - **async-task 4.8.0:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works
 - **async-trait 0.1.92:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works
 - **atomic-waker 1.1.2:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright (c) 2016 Alex Crichton; Copyright (c) 2017 The Tokio Authors
@@ -959,7 +983,7 @@ Líneas de copyright tomadas del archivo de licencia de cada paquete. Los paquet
 - **bitflags 2.13.2:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright (c) 2014 The Rust Project Developers
 - **blake2 0.11.0:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright (c) 2017-2026 The RustCrypto Project Developers; Copyright (c) 2017 Artyom Pavlov
 - **block-buffer 0.10.4:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright (c) 2018-2019 The RustCrypto Project Developers
-- **block-buffer 0.12.1:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright (c) 2018-2025 The RustCrypto Project Developers
+- **block-buffer 0.12.2:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright (c) 2018-2025 The RustCrypto Project Developers
 - **block-padding 0.3.3:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright (c) 2018-2019 The RustCrypto Project Developers
 - **block-padding 0.4.2:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright (c) 2018-2025 The RustCrypto Project Developers
 - **blocking 1.7.0:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works
@@ -985,7 +1009,7 @@ Líneas de copyright tomadas del archivo de licencia de cada paquete. Los paquet
 - **cipher 0.4.4:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright (c) 2016-2020 RustCrypto Developers
 - **cipher 0.5.2:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright (c) 2016-2025 RustCrypto Developers
 - **cmov 0.5.4:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright (c) 2022-2026 The RustCrypto Project Developers
-- **combine 4.6.9:** Copyright (c) 2015 Markus Westerlind
+- **combine 4.6.10:** Copyright (c) 2015 Markus Westerlind
 - **concurrent-queue 2.5.0:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works
 - **const-oid 0.10.3:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright (c) 2020-2026 The RustCrypto Project Developers
 - **constant_time_eq 0.6.2:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works
@@ -997,7 +1021,7 @@ Líneas de copyright tomadas del archivo de licencia de cada paquete. Los paquet
 - **core-graphics-types 0.2.0:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright (c) 2012-2013 Mozilla Foundation
 - **cpubits 0.1.1:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright (c) 2023-2026 The RustCrypto Project Developers
 - **cpufeatures 0.2.17:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright (c) 2020-2025 The RustCrypto Project Developers
-- **cpufeatures 0.3.1:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright (c) 2020-2026 The RustCrypto Project Developers
+- **cpufeatures 0.3.2:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright (c) 2020-2026 The RustCrypto Project Developers
 - **crc32fast 1.5.6:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright (c) 2018 Sam Rijs, Alex Crichton and contributors
 - **crossbeam-channel 0.5.17:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright (c) 2019 The Crossbeam Project Developers; COPYRIGHT AND/OR OTHER APPLICABLE LAW. ANY USE OF THE WORK OTHER THAN AS
 - **crossbeam-utils 0.8.23:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright (c) 2019 The Crossbeam Project Developers
@@ -1007,7 +1031,7 @@ Líneas de copyright tomadas del archivo de licencia de cada paquete. Los paquet
 - **cssparser 0.38.0:** (c) under Patent Claims infringed by Covered Software in the absence of
 - **cssparser-macros 0.7.1:** (c) under Patent Claims infringed by Covered Software in the absence of
 - **ctor 1.0.14:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works
-- **ctutils 0.4.8:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright (c) 2025-2026 The RustCrypto Project Developers
+- **ctutils 0.4.9:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright (c) 2025-2026 The RustCrypto Project Developers
 - **darling 0.24.1:** Copyright (c) 2017 Ted Driggs
 - **darling_core 0.24.1:** Copyright (c) 2017 Ted Driggs
 - **darling_macro 0.24.1:** Copyright (c) 2017 Ted Driggs
@@ -1064,7 +1088,7 @@ Líneas de copyright tomadas del archivo de licencia de cada paquete. Los paquet
 - **gethostname 1.1.0:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works
 - **getrandom 0.2.17:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright (c) 2018-2024 The rust-random Project Developers; Copyright (c) 2014 The Rust Project Developers
 - **getrandom 0.3.4:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright (c) 2018-2025 The rust-random Project Developers; Copyright (c) 2014 The Rust Project Developers
-- **getrandom 0.4.3:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright (c) 2018-2026 The rust-random Project Developers; Copyright (c) 2014 The Rust Project Developers
+- **getrandom 0.4.4:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright (c) 2018-2026 The rust-random Project Developers; Copyright (c) 2014 The Rust Project Developers
 - **glob 0.3.4:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright (c) 2014 The Rust Project Developers
 - **half 2.7.1:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works
 - **hashbrown 0.12.3:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright (c) 2016 Amanieu d'Antras
@@ -1082,10 +1106,10 @@ Líneas de copyright tomadas del archivo de licencia de cada paquete. Los paquet
 - **http-body-util 0.1.5:** Copyright (c) 2019-2026 Sean McArthur & Hyper Contributors
 - **httparse 1.10.1:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright (c) 2015-2025 Sean McArthur
 - **httpdate 1.0.3:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright (c) 2016 Pyfisch
-- **hybrid-array 0.4.15:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright (c) 2022-2026 The RustCrypto Project Developers
-- **hyper 1.13.0:** Copyright (c) 2014-2026 Sean McArthur
+- **hybrid-array 0.4.16:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright (c) 2022-2026 The RustCrypto Project Developers
+- **hyper 1.13.1:** Copyright (c) 2014-2026 Sean McArthur
 - **hyper-rustls 0.27.10:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright (c) 2016, Joseph Birr-Pixton <jpixton@gmail.com>; Copyright (c) 2016 Joseph Birr-Pixton <jpixton@gmail.com>
-- **hyper-util 0.1.21:** Copyright (c) 2023-2025 Sean McArthur
+- **hyper-util 0.1.22:** Copyright (c) 2023-2025 Sean McArthur
 - **iana-time-zone 0.1.65:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright 2020 Andrew Straw; Copyright (c) 2020 Andrew D. Straw
 - **iana-time-zone-haiku 0.1.2:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright 2020 Andrew Straw; Copyright (c) 2020 Andrew D. Straw
 - **ico 0.6.0:** Copyright (c) 2018 Matthew D. Steele
@@ -1113,11 +1137,11 @@ Líneas de copyright tomadas del archivo de licencia de cada paquete. Los paquet
 - **javascriptcore-rs 2.1.0:** Copyright (c) 2013-2021, The Gtk-rs Project Developers.; Copyright (c) 2021, Tauri Programme within The Commons Conservancy.
 - **javascriptcore-rs-sys 2.1.0:** Copyright (c) 2013-2017, The Gtk-rs Project Developers.
 - **jiff 0.2.46:** Copyright (c) 2015 Andrew Gallant
-- **jiff 1.1.0:** Copyright (c) 2015 Andrew Gallant
+- **jiff 1.1.1:** Copyright (c) 2015 Andrew Gallant
 - **jiff-core 0.1.8:** Copyright (c) 2015 Andrew Gallant
-- **jiff-core 1.1.0:** Copyright (c) 2015 Andrew Gallant
+- **jiff-core 1.1.1:** Copyright (c) 2015 Andrew Gallant
 - **jiff-static 0.2.46:** Copyright (c) 2015 Andrew Gallant
-- **jiff-static 1.1.0:** Copyright (c) 2015 Andrew Gallant
+- **jiff-static 1.1.1:** Copyright (c) 2015 Andrew Gallant
 - **jiff-tzdb 0.1.10:** Copyright (c) 2015 Andrew Gallant
 - **jiff-tzdb 1.0.0:** Copyright (c) 2015 Andrew Gallant
 - **jiff-tzdb-platform 0.1.3:** Copyright (c) 2015 Andrew Gallant
@@ -1147,15 +1171,15 @@ Líneas de copyright tomadas del archivo de licencia de cada paquete. Los paquet
 - **mach2 0.4.3:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright (c) 2019 Nick Fitzgerald, 2021 Yuki Okushi
 - **markup5ever 0.40.0:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright (c) 2014 The html5ever Project Developers
 - **md-5 0.11.0:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright (c) 2016-2026 The RustCrypto Project Developers; Copyright (c) 2016 Artyom Pavlov
-- **memchr 2.8.3:** Copyright (c) 2015 Andrew Gallant
+- **memchr 2.8.4:** Copyright (c) 2015 Andrew Gallant
 - **memoffset 0.9.1:** Copyright (c) 2017 Gilad Naaman
 - **mime 0.3.18:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright (c) 2014 Sean McArthur
-- **minisign-verify 0.3.0:** Copyright (c) 2019-2025 Frank Denis; Copyright (c) 2006-2009 Graydon Hoare; Copyright (c) 2009-2013 Mozilla Foundation
+- **minisign-verify 0.3.1:** Copyright (c) 2019-2025 Frank Denis; Copyright (c) 2006-2009 Graydon Hoare; Copyright (c) 2009-2013 Mozilla Foundation
 - **miniz_oxide 0.8.9:** Copyright 2013-2014 RAD Game Tools and Valve Software; Copyright 2010-2014 Rich Geldreich and Tenacious Software LLC; Copyright (c) 2017 Frommi; Copyright (c) 2017-2024 oyvindln; copyright notice that is included in or attached to the work
 - **miniz_oxide 0.9.1:** Copyright 2013-2014 RAD Game Tools and Valve Software; Copyright 2010-2014 Rich Geldreich and Tenacious Software LLC; Copyright (c) 2017 Frommi; Copyright (c) 2017-2024 oyvindln; copyright notice that is included in or attached to the work
 - **mio 1.2.5:** Copyright (c) 2014 Carl Lerche and other MIO contributors
 - **moxcms 0.8.1:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright 2024 Radzivon Bartoshyk; Copyright (c) Radzivon Bartoshyk. All rights reserved.
-- **muda 0.22.1:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright (c) 2022-2022 Tauri Programme within The Commons Conservancy
+- **muda 0.22.2:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright (c) 2022-2022 Tauri Programme within The Commons Conservancy
 - **new_debug_unreachable 1.0.6:** Copyright (c) 2015 Jonathan Reem
 - **nix 0.26.4:** Copyright (c) 2015 Carl Lerche + nix-rust Authors
 - **nix 0.28.0:** Copyright (c) 2015 Carl Lerche + nix-rust Authors
@@ -1223,7 +1247,7 @@ Líneas de copyright tomadas del archivo de licencia de cada paquete. Los paquet
 - **reqwest 0.13.5:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright 2016 Sean McArthur; Copyright (c) 2016-2026 Sean McArthur
 - **rfd 0.18.0:** Copyright (c) 2022 Bartłomiej Maryńczak
 - **ring 0.17.14:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright (c) 2009 The Go Authors. All rights reserved.; copyright notice, this list of conditions and the following disclaimer
-- **rustc-hash 2.1.3:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works
+- **rustc-hash 2.1.4:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works
 - **rustix 1.1.6:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works
 - **rustls 0.23.48:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright (c) 2016, Joseph Birr-Pixton <jpixton@gmail.com>; Copyright (c) 2016 Joseph Birr-Pixton <jpixton@gmail.com>
 - **rustls-native-certs 0.8.5:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright (c) 2016, Joseph Birr-Pixton <jpixton@gmail.com>; Copyright (c) 2016 Joseph Birr-Pixton <jpixton@gmail.com>
@@ -1232,7 +1256,7 @@ Líneas de copyright tomadas del archivo de licencia de cada paquete. Los paquet
 - **rustls-webpki 0.103.17:** Copyright 2015 Brian Smith.; copyright notice and this permission notice appear in all copies.
 - **rustversion 1.0.23:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works
 - **same-file 1.0.6:** Copyright (c) 2017 Andrew Gallant
-- **schannel 0.1.30:** Copyright (c) 2015 steffengy
+- **schannel 0.1.31:** Copyright (c) 2015 steffengy
 - **schemars 0.8.22:** Copyright (c) 2019 Graham Esau
 - **schemars 0.9.0:** Copyright (c) 2019 Graham Esau
 - **schemars 1.2.3:** Copyright (c) 2019 Graham Esau
@@ -1243,17 +1267,17 @@ Líneas de copyright tomadas del archivo de licencia de cada paquete. Los paquet
 - **security-framework 3.7.0:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright (c) 2015 Steven Fackler; COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 - **security-framework-sys 2.17.0:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright (c) 2015 Steven Fackler; COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 - **semver 1.0.28:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works
-- **serde 1.0.229:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works
-- **serde_core 1.0.229:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works
-- **serde_derive 1.0.229:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works
+- **serde 1.0.230:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works
+- **serde_core 1.0.230:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works
+- **serde_derive 1.0.230:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works
 - **serde_derive_internals 0.29.1:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works
-- **serde_json 1.0.154:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works
+- **serde_json 1.0.157:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works
 - **serde_repr 0.1.21:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works
 - **serde_spanned 1.1.3:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright Individual contributors; Copyright (c) Individual contributors
 - **serde_with 3.25.0:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright (c) 2015
 - **serde_with_macros 3.25.0:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright (c) 2015
 - **serde-untagged 0.1.9:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works
-- **serial2 0.2.39:** Copyright 2021, Maarten de Vries <maarten@de-vri.es>; Copyright (c) 2021, Maarten de Vries <maarten@de-vri.es>
+- **serial2 0.2.40:** Copyright 2021, Maarten de Vries <maarten@de-vri.es>; Copyright (c) 2021, Maarten de Vries <maarten@de-vri.es>
 - **serialize-to-javascript 0.1.2:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright (c) 2021 Chip Reed
 - **serialize-to-javascript-impl 0.1.2:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright (c) 2021 Chip Reed
 - **servo_arc 0.5.0:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works
@@ -1263,11 +1287,11 @@ Líneas de copyright tomadas del archivo de licencia de cada paquete. Los paquet
 - **sha2 0.11.3:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright (c) 2016-2026 The RustCrypto Project Developers; Copyright (c) 2016 Artyom Pavlov
 - **shared_library 0.1.9:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright (c) 2017 Pierre Krieger
 - **shell-words 1.1.1:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright (c) 2016 Tomasz Miąsko
-- **signal-hook-registry 1.4.8:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright (c) 2017 tokio-jsonrpc developers
-- **simd_cesu8 1.2.0:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works
+- **signal-hook-registry 1.4.9:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright (c) 2017 tokio-jsonrpc developers
+- **simd_cesu8 1.2.1:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works
 - **simd-adler32 0.3.10:** Copyright (c) [2021] [Marvin Countryman]
 - **simdutf8 0.1.5:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works
-- **siphasher 1.0.4:** Copyright 2012-2016 The Rust Project Developers.; Copyright 2016-2026 Frank Denis.; copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works
+- **siphasher 1.0.5:** Copyright 2012-2016 The Rust Project Developers.; Copyright 2016-2026 Frank Denis.; copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works
 - **slab 0.4.12:** Copyright (c) 2019 Carl Lerche
 - **smallvec 1.16.6:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright (c) 2018 The Servo Project Developers
 - **socket2 0.6.5:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright (c) 2014 Alex Crichton
@@ -1282,9 +1306,9 @@ Líneas de copyright tomadas del archivo de licencia de cada paquete. Los paquet
 - **swift-rs 1.0.9:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright 2023 The swift-rs developers; Copyright (c) 2023 The swift-rs Developers
 - **syn 2.0.119:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works
 - **syn 3.0.10:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works
-- **sync_wrapper 1.0.2:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works
+- **sync_wrapper 1.0.3:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works
 - **synstructure 0.14.0:** Copyright 2016 Nika Layzell
-- **system-configuration 0.7.0:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright (c) 2024 Mullvad VPN AB
+- **system-configuration 0.8.0:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright (c) 2024 Mullvad VPN AB
 - **system-configuration-sys 0.6.0:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright (c) 2024 Mullvad VPN AB
 - **tao 0.38.0:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works
 - **tao-macros 0.1.4:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright (c) 2022 - Present Tauri Apps Contributors
@@ -1337,7 +1361,7 @@ Líneas de copyright tomadas del archivo de licencia de cada paquete. Los paquet
 - **uds_windows 1.2.1:** Copyright (c) Microsoft Corporation. All rights reserved.
 - **unescaper 0.1.10:** Copyright (C) 2007 Free Software Foundation, Inc. <http://fsf.org/>; copyright on the Program, and are irrevocable provided the stated; copyright holder, and you cure the violation prior to 30 days after; Copyright (C) {year}  {name of author}; Copyright (c) 2023 Hack Ink
 - **unicode-ident 1.0.27:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; COPYRIGHT AND PERMISSION NOTICE; Copyright © 1991-2023 Unicode, Inc.
-- **unicode-segmentation 1.13.3:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright (c) 2015 The Rust Project Developers
+- **unicode-segmentation 1.14.0:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright (c) 2015 The Rust Project Developers
 - **universal-hash 0.6.1:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright (c) 2019-2025 RustCrypto Developers
 - **url 2.5.9:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright (c) 2013-2025 The rust-url developers
 - **urlpattern 0.6.0:** Copyright (c) 2021 the Deno authors
@@ -1401,8 +1425,10 @@ Líneas de copyright tomadas del archivo de licencia de cada paquete. Los paquet
 - **windows-link 0.101.0:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright (c) Microsoft Corporation.
 - **windows-link 0.2.1:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright (c) Microsoft Corporation.
 - **windows-numerics 0.3.1:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright (c) Microsoft Corporation.
-- **windows-registry 0.6.1:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright (c) Microsoft Corporation.
+- **windows-registry 0.101.0:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright (c) Microsoft Corporation.
+- **windows-result 0.101.0:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright (c) Microsoft Corporation.
 - **windows-result 0.4.1:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright (c) Microsoft Corporation.
+- **windows-strings 0.101.0:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright (c) Microsoft Corporation.
 - **windows-strings 0.5.1:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright (c) Microsoft Corporation.
 - **windows-sys 0.101.0:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright (c) Microsoft Corporation.
 - **windows-sys 0.45.0:** copyright notice that is included in or attached to the work; copyright license to reproduce, prepare Derivative Works of,; (c) You must retain, in the Source form of any Derivative Works; Copyright (c) Microsoft Corporation.
@@ -3359,7 +3385,7 @@ Apache License
 
 ### BSD-2-Clause OR Apache-2.0
 
-Texto tomado de serial2 0.2.39 (LICENSE-APACHE).
+Texto tomado de serial2 0.2.40 (LICENSE-APACHE).
 
 ```text
 Copyright 2021, Maarten de Vries <maarten@de-vri.es>

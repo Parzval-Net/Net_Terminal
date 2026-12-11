@@ -11,7 +11,7 @@ import { ConfirmDialog } from "./ConfirmDialog";
 import { fillTemplate, templateVars } from "./TemplateDialog";
 import { Compiled } from "../lib/highlight";
 import { Resolved, isBroadcastRunning, targetLabel, useBroadcastTarget, useWorkspace } from "../lib/broadcast";
-import { LabItem, LabStep, SAVE_COMMAND, clearLab, isLabRunning, labReport, runLab, scriptLines, splitStep, stopLab, useLabRun } from "../lib/cliLab";
+import { LabItem, LabStep, SAVE_COMMAND, agentOwns, clearLab, isLabRunning, labReport, runLab, scriptLines, splitStep, stopLab, useLabRun } from "../lib/cliLab";
 import { runOnDeviceResult } from "../lib/deviceRun";
 import { isSecretVar } from "../lib/templateSecrets";
 import { useDragResize } from "../lib/useDragResize";
@@ -135,7 +135,9 @@ export function CliLab(p: Props) {
     const filled = scriptLines(fillTemplate(text, values)).join("\n");
     const masked = Object.fromEntries(vars.map((v) => [v, isSecretVar(v) ? "••••••" : values[v]]));
     setMsg("");
-    setConfirm({ text: filled, shown: scriptLines(fillTemplate(text, masked)).join("\n"), resolved: p.resolve() });
+    const resolved = p.resolve();
+    if (resolved.targets.some((t) => agentOwns(t.id))) return setMsg("Un agente de IA está usando una de esas pestañas: espera a que termine");
+    setConfirm({ text: filled, shown: scriptLines(fillTemplate(text, masked)).join("\n"), resolved });
   };
 
   const start = () => {

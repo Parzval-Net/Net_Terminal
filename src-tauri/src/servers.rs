@@ -1330,7 +1330,11 @@ mod tests {
         for _ in 0..3 {
             client.send_to(b"<14>no debe verse", addr).unwrap();
         }
-        std::thread::sleep(Duration::from_millis(500));
+        // Espera a que los tres se procesen (tope amplio) en vez de un sleep fijo.
+        let t0 = std::time::Instant::now();
+        while guard.stats().rejected < 3 && t0.elapsed() < Duration::from_secs(20) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
         flag.store(false, Ordering::SeqCst);
         t.join().unwrap();
         assert!(got.lock().unwrap().is_empty(), "no se procesa nada de orígenes no permitidos");
@@ -1738,12 +1742,13 @@ mod tests {
         assert!(!flag.load(Ordering::SeqCst), "las peticiones 404 no mantienen vivo el servidor");
         assert!(t0.elapsed() < Duration::from_secs(3), "se detuvo en {:?}", t0.elapsed());
 
-        // Cliente legítimo: pide el archivo (200) cada 300 ms durante 1,5 s: sigue activo pasado el plazo.
-        let (addr, flag, t) = run_http_policy(root.clone(), 700);
+        // Cliente legítimo: pide el archivo (200) cada 200 ms durante 2,5 s: sigue activo pasado el plazo.
+        // El plazo (1,5 s) deja más de un segundo de holgura entre peticiones para máquinas lentas.
+        let (addr, flag, t) = run_http_policy(root.clone(), 1500);
         let t0 = Instant::now();
-        while t0.elapsed() < Duration::from_millis(1500) {
+        while t0.elapsed() < Duration::from_millis(2500) {
             assert!(http_status(addr, "/fw.bin").contains("200"), "servido");
-            std::thread::sleep(Duration::from_millis(300));
+            std::thread::sleep(Duration::from_millis(200));
         }
         assert!(flag.load(Ordering::SeqCst), "peticiones servidas mantienen el servidor");
         t.join().unwrap();

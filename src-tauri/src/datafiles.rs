@@ -1439,19 +1439,30 @@ mod tests {
         df.save(Kind::Topology, topo).unwrap();
         df.save(Kind::Settings, serde_json::from_str::<Value>(S0920).unwrap()).unwrap();
         let size = fs::metadata(d.join(TOPOLOGY_FILE)).unwrap().len();
-        let best = |f: &dyn Fn()| (0..5).map(|_| { let t = std::time::Instant::now(); f(); t.elapsed() }).min().unwrap();
         // Antes: lo que hacía get_settings (leer, parsear, mezclar).
-        let before = best(&|| {
+        let plain = || {
             let read = |n: &str| serde_json::from_slice::<Value>(&fs::read(d.join(n)).unwrap()).unwrap();
             let v = merge_topology(read(SETTINGS_FILE), read(TOPOLOGY_FILE));
             assert!(v.is_object());
-        });
-        let after = best(&|| {
+        };
+        let now = || {
             let v = DataFiles::new(&d).load_merged(None);
             assert!(v.is_object());
-        });
+        };
+        let time = |f: &dyn Fn()| {
+            let t = std::time::Instant::now();
+            f();
+            t.elapsed()
+        };
+        // Mediciones intercaladas (la carga de la máquina afecta a las dos por igual) y la mejor de
+        // cada una; con holgura amplia, lo que se detecta es un trabajo extra del orden del parseo.
+        let (mut before, mut after) = (Duration::MAX, Duration::MAX);
+        for _ in 0..7 {
+            before = before.min(time(&plain));
+            after = after.min(time(&now));
+        }
         eprintln!("carga con topology.json de {:.1} MB: antes {:?}, ahora {:?}", size as f64 / 1e6, before, after);
-        assert!(after < before * 2 + Duration::from_millis(30), "antes {before:?}, ahora {after:?}");
+        assert!(after < before * 2 + Duration::from_millis(150), "antes {before:?}, ahora {after:?}");
         fs::remove_dir_all(&d).unwrap();
     }
 }

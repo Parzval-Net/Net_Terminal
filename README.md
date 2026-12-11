@@ -21,7 +21,7 @@
 
 NetTerminal es un cliente de conexión liviano para ingenieros de redes, técnicos de telecomunicaciones y soporte. Reúne SSH, Telnet, Serial y terminal local en una sola app, con sesiones en carpetas y pestañas, un catálogo de comandos verificados por fabricante y las herramientas de red que se usan en terreno y en la oficina.
 
-Funciona en Windows 10/11, macOS (Intel y Apple Silicon) y Linux, pesa unos 8 MB y no consume CPU cuando no la estás usando.
+Funciona en Windows 10/11, macOS 13.3 o superior (Intel y Apple Silicon) y Linux, pesa unos 8 MB y no consume CPU cuando no la estás usando.
 
 <div align="center">
 
@@ -81,7 +81,7 @@ Las capturas usan datos ficticios.
 - **Catálogo de comandos** de Cisco, Juniper, Fortinet, Huawei, Aruba, Check Point, WatchGuard, Grandstream, Linux, macOS y Windows, clasificados por riesgo (consulta, configuración, crítico) con confirmación antes de los críticos.
 - **Notas y plantillas** con variables y envío a varias sesiones.
 - **CLI Lab**: envía procedimientos línea a línea a una o varias sesiones y se detiene ante errores.
-- **Scripts Python, plugins y agentes de IA (MCP)**, de solo lectura por defecto.
+- **Scripts Python, plugins y agentes de IA (MCP)**, de solo lectura por defecto. Con «Acciones de agentes», un agente puede además descubrir vecinos para Topología, ejecutar procedimientos guardados de CLI Lab y crear o ampliar notas, siempre con tu aprobación.
 - **Bóveda cifrada** de credenciales, con bloqueo automático, y **ciclo de vida del equipo** (opcional).
 - **Carpeta portable cifrada** (opcional): sesiones, ajustes, notas, historial, topología, respaldos y logs cifrados con tu contraseña maestra.
 - **Archivo cifrado (.ntx)** para respaldar o llevar tus sesiones y ajustes a otro equipo; las contraseñas guardadas solo se incluyen si lo eliges.
@@ -104,8 +104,9 @@ Las capturas usan datos ficticios.
 
 ### Consideraciones
 - **Serial en Linux**: tu usuario debe estar en el grupo `dialout` (o `uucp`).
-- **macOS**: la app no tiene firma de Apple; la primera vez se abre con clic derecho › Abrir.
+- **macOS**: requiere macOS 13.3 (Ventura) o superior. La interfaz usa expresiones regulares con lookbehind, que WebKit soporta desde Safari 16.4; en versiones anteriores la ventana quedaba en blanco, así que el sistema ahora avisa al abrir. La app no tiene firma de Apple; la primera vez se abre con clic derecho › Abrir.
 - **Funciones sensibles** (servidores TFTP, HTTP y FTP, traps SNMP, agentes de IA, algoritmos SSH legacy): apagadas hasta que tú las activas.
+- **Salir con sesiones activas**: cerrar la ventana o ⌘Q piden confirmación si hay sesiones conectadas, transferencias, servidores, monitoreo o scripts en curso. En macOS, «Salir» desde el Dock, cerrar sesión y apagar el equipo no la muestran (la capa de ventanas que usa la app no permite interceptarlos); los logs igual se graban antes de salir.
 
 ---
 

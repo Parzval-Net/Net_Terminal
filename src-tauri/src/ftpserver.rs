@@ -920,7 +920,12 @@ mod tests {
     #[test]
     fn ftp_stops_itself_after_the_idle_period() {
         let (addr, root, flag, _, t) = bare_server(&[], Some(300));
-        std::thread::sleep(Duration::from_millis(900));
+        // Espera con tope amplio a que se apague solo (antes: un sleep de 900 ms con la máquina cargada).
+        let t0 = std::time::Instant::now();
+        while flag.load(Ordering::SeqCst) && t0.elapsed() < Duration::from_secs(20) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(t0.elapsed() >= Duration::from_millis(300), "no antes del plazo");
         assert!(!flag.load(Ordering::SeqCst), "la bandera debía apagarse");
         t.join().unwrap();
         assert!(TcpStream::connect_timeout(&addr, Duration::from_millis(500)).is_err(), "el puerto debe quedar cerrado");

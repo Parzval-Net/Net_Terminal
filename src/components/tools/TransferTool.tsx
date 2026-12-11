@@ -6,6 +6,7 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { Check, DatabaseBackup, ExternalLink, FilePlus, FolderOpen, Radar, RefreshCw, SquareTerminal, Trash2, X } from "lucide-react";
 import { Settings } from "../../lib/settings";
 import { stored, persist } from "../../lib/prefs";
+import { writeConn } from "../../lib/connWrite";
 import {
   ACTIONS,
   Action,
@@ -780,7 +781,7 @@ function Assistant({
     const pending = checks.filter((c) => !c.ok);
     const go = () => {
       // Sin Enter: el comando queda escrito en la terminal para revisarlo y confirmarlo allí.
-      invoke("write", { id: term.connId, data: r.command })
+      writeConn(term.connId, r.command)
         .then(() => setSent(`Escrito en ${term.name}. Revisa la línea en la terminal y presiona Enter.`))
         .catch((e) => setSent(`No se pudo escribir: ${e}`));
     };
@@ -1158,7 +1159,7 @@ function Recovery({
     if (!term || !canSend(v)) return;
     // Las teclas de menú del boot loader van solas; los valores y comandos, con Enter.
     const go = () =>
-      invoke("write", { id: term.connId, data: v.key ? v.value : `${v.value}\r` })
+      writeConn(term.connId, v.key ? v.value : `${v.value}\r`)
         .then(() => setSent(`Enviado a ${term.name}: ${v.value}`))
         .catch((e) => setSent(`No se pudo enviar: ${e}`));
     // Lo que borra, reemplaza o reinicia se confirma antes: se envía con Enter y el equipo actúa de inmediato.

@@ -1,10 +1,10 @@
 import { persist, stored } from "../lib/prefs";
-import { memo, useCallback, useEffect, useMemo, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Columns2, History, LayoutGrid, Maximize2, Minimize2, PanelLeftClose, PanelLeftOpen, PanelTop, Plus, Radio, Rows2, Search, TextSearch } from "lucide-react";
 import { tabTitle } from "../types";
 import { ContextMenu } from "./Sidebar";
 import { SessionIcon, isQuickSession } from "./SessionIcon";
-import { ReadOnlyMark, StatusDot, TabBarProps, TabEnd, dropMark, tabLabel } from "./TabBar";
+import { ReadOnlyMark, StatusDot, TabActs, TabBarProps, TabEnd, TabItemProps, dropMark, tabLabel } from "./TabBar";
 import { useTabDrag } from "../lib/tabDrag";
 import { useTabKeys } from "../lib/useTabKeys";
 import { MenuItem, layoutItem, newTabMenuItems, splitMenuItems, tabMenuItems } from "./tabMenu";
@@ -26,6 +26,121 @@ const clamp = (w: number) => Math.max(MIN_W, Math.min(MAX_W, Math.round(w)));
  * difusión. Se puede redimensionar desde el borde derecho y plegar a un riel de iconos.
  * Navegación: flechas/Inicio/Fin mueven el foco, Enter/Espacio activan, F2 renombra, Supr cierra.
  */
+/** Pestaña de la columna (o del riel plegado). Memorizada: ver `TabActs` en TabBar. */
+const VTab = memo(function VTab({ tab: t, active, status, marker, pane, bc: inBc, editing, focusable: canFocus, dragging, drop, collapsed, act }: TabItemProps & { drop: "top" | "bottom" | null; collapsed: boolean }) {
+  const rowBase = collapsed
+    ? "group relative mx-auto w-8 h-8 grid place-items-center rounded-md"
+    : "group relative flex items-center gap-2 h-8 pl-2.5 pr-1.5 rounded-md text-[12.5px]";
+  const rowState = active ? "bg-term text-term-fg ring-1 ring-line shadow-sm" : "text-muted hover:text-fg hover:bg-hover";
+  const focusable = "cursor-default focus-visible:outline-offset-[-2px]";
+  const title = tabTitle(t);
+  return (
+    <div
+      role="tab"
+      data-id={t.id}
+      aria-selected={active}
+      aria-label={`${tabLabel(title, status, marker, t.readOnly)}${pane ? `, panel ${pane}` : ""}${inBc ? ", recibe la difusión" : ""}`}
+      tabIndex={canFocus ? 0 : -1}
+      onMouseDown={(e) => act.mouseDown(e, t.id)}
+      onDoubleClick={() => act.rename(t.id)}
+      onContextMenu={(e) => act.contextMenu(e, t.id)}
+      title={`${title}${t.title ? ` (${t.session.name})` : ""}\nArrastra para mover · doble clic: renombrar · clic derecho: opciones · clic medio: cerrar`}
+      className={`${rowBase} ${rowState} ${focusable} ${dragging ? "opacity-50" : ""} ${drop ? dropMark(drop) : ""} ${
+        inBc ? (active ? "shadow-[inset_2px_0_0_0_var(--bc-mark)]" : "shadow-[inset_2px_0_0_0_var(--warn)]") : ""
+      }`}
+      // Difusión: borde izquierdo de aviso. En la activa el fondo es el del tema de terminal: el color se
+      // mezcla con --term-fg (como el punto de estado) para mantener >= 3:1.
+      style={inBc && active ? ({ "--bc-mark": "color-mix(in oklab, var(--warn) 60%, var(--term-fg))" } as React.CSSProperties) : undefined}
+    >
+      {pane && !collapsed && (
+        <span
+          aria-hidden
+          title={`Panel ${pane} de la vista dividida`}
+          className={`shrink-0 min-w-4 h-4 px-1 grid place-items-center rounded border text-[10.5px] font-semibold leading-none tabular-nums ${
+            active ? "border-term-fg/50 text-term-fg" : "border-field-line text-fg"
+          }`}
+        >
+          {pane}
+        </span>
+      )}
+      <SessionIcon type={t.session.type} size={13} quick={isQuickSession(t.session)} />
+      {collapsed ? (
+        <>
+          {/* Abajo a la izquierda: abajo a la derecha tapaba el rayo de conexión rápida. */}
+          <StatusDot
+            status={status}
+            active={active}
+            className={`absolute bottom-0.5 left-0.5 ring-1 ${active ? "ring-term" : "ring-[var(--chrome)]"}`}
+          />
+          {pane ? (
+            <span
+              aria-hidden
+              title={`Panel ${pane} de la vista dividida`}
+              className={`absolute -top-0.5 -left-0.5 min-w-3.5 h-3.5 px-0.5 grid place-items-center rounded-sm text-[9.5px] font-semibold leading-none tabular-nums border ${
+                active ? "bg-term border-term-fg/50 text-term-fg" : "bg-chrome border-field-line text-fg"
+              }`}
+            >
+              {pane}
+            </span>
+          ) : (
+            t.readOnly && <ReadOnlyMark size={10} className="absolute top-0 left-0.5" />
+          )}
+          {marker && (
+            <span
+              className={marker === "alert" ? "absolute top-0.5 right-0.5 w-1.5 h-1.5 rounded-full bg-danger" : "absolute top-1 right-0 w-[3px] h-3 rounded-full bg-accent"}
+              title={marker === "alert" ? "Alerta por palabra clave" : "Salida nueva sin ver"}
+            />
+          )}
+        </>
+      ) : (
+        <>
+          {editing ? (
+            <input
+              autoFocus
+              aria-label="Nuevo nombre de la pestaña"
+              className="field !h-6 !px-1.5 flex-1 min-w-0 !text-[12px]"
+              defaultValue={title}
+              onMouseDown={(e) => e.stopPropagation()}
+              onFocus={(e) => e.currentTarget.select()}
+              onBlur={(e) => act.commit(t.id, e.currentTarget.value)}
+              onKeyDown={(e) => {
+                e.stopPropagation();
+                if (e.key === "Enter") {
+                  e.currentTarget.blur();
+                  act.focusTab(t.id);
+                }
+                if (e.key === "Escape") {
+                  act.cancelEdit();
+                  act.focusTab(t.id);
+                }
+              }}
+            />
+          ) : (
+            <span className={`truncate flex-1 min-w-0 ${t.title ? "italic" : ""}`}>{title}</span>
+          )}
+          {t.readOnly && <ReadOnlyMark />}
+          {inBc && (
+            <span
+              title="Recibe lo que envías desde Notas, catálogo y botones (difusión)"
+              className={`shrink-0 grid place-items-center ${active ? "text-[var(--bc-mark)]" : "text-warn"}`}
+            >
+              <Radio aria-hidden size={12} />
+            </span>
+          )}
+          {marker === "alert" ? (
+            <span aria-hidden className="text-[11px] font-semibold text-danger shrink-0" title="Alerta por palabra clave">
+              ▲
+            </span>
+          ) : marker === "activity" ? (
+            <span aria-hidden className="w-[3px] h-3.5 rounded-full bg-accent shrink-0" title="Salida nueva sin ver" />
+          ) : null}
+          <TabEnd status={status} active={active} tabIndex={canFocus ? 0 : -1} title={title} onClose={() => act.close(t.id)} />
+        </>
+      )}
+    </div>
+  );
+});
+
 export const VerticalTabs = memo(function VerticalTabs(props: TabBarProps) {
   const { tabs, states, activeId, onSelect, onClose, onRename, activity, alerted, onTabLayout, split, onSplit, focusMode, onToggleFocus } = props;
   const drag = useTabDrag("data-id", "y", props.onReorder);
@@ -107,14 +222,41 @@ export const VerticalTabs = memo(function VerticalTabs(props: TabBarProps) {
     },
   });
 
-  const rowBase = collapsed
-    ? "group relative mx-auto w-8 h-8 grid place-items-center rounded-md"
-    : "group relative flex items-center gap-2 h-8 pl-2.5 pr-1.5 rounded-md text-[12.5px]";
-  const rowState = (active: boolean) =>
-    active
-      ? "bg-term text-term-fg ring-1 ring-line shadow-sm"
-      : "text-muted hover:text-fg hover:bg-hover";
-  const focusable = "cursor-default focus-visible:outline-offset-[-2px]";
+  // Acciones con identidad fija (ver TabBar): la salida nueva de una pestaña no redibuja las demás.
+  const live = useRef({ tabs, states, editing, onSelect, onClose, props, drag, keys, commit, rename });
+  live.current = { tabs, states, editing, onSelect, onClose, props, drag, keys, commit, rename };
+  const act = useMemo<TabActs>(
+    () => ({
+      mouseDown: (e, id) => {
+        const L = live.current;
+        if (e.button === 1) {
+          e.preventDefault();
+          L.onClose(id);
+        } else {
+          // El clic no enfoca la pestaña: el foco sigue en la terminal (ver TabBar).
+          e.preventDefault();
+          if (e.button !== 0) return;
+          L.onSelect(id);
+          L.drag.begin(e, id);
+          if (L.editing !== id) L.props.onFocusTab?.(id);
+        }
+      },
+      rename: (id) => live.current.rename(id),
+      contextMenu: (e, id) => {
+        const L = live.current;
+        e.preventDefault();
+        L.onSelect(id);
+        const t = L.tabs.find((x) => x.id === id);
+        if (t) setMenu({ x: e.clientX, y: e.clientY, items: tabMenuItems(t, L.states[id], L.props, () => live.current.rename(id)) });
+      },
+      commit: (id, value) => live.current.commit(id, value),
+      cancelEdit: () => setEditing(null),
+      focusTab: (id) => live.current.keys.focusTab(id),
+      close: (id) => live.current.onClose(id),
+    }),
+    [],
+  );
+
   // Un único tab enfocable con Tab (roving tabindex): el activo o, si no hay (p. ej. se ve
   // Herramientas), el primero.
   const focusId = tabs.some((t) => t.id === activeId) ? activeId : tabs[0]?.id;
@@ -259,132 +401,23 @@ export const VerticalTabs = memo(function VerticalTabs(props: TabBarProps) {
       >
         {tabs.map((t) => {
           const active = t.id === activeId;
-          const status = states[t.id]?.status ?? "connecting";
           const marker = alerted?.has(t.id) && !active ? "alert" : activity.has(t.id) && !active ? "activity" : null;
-          const title = tabTitle(t);
-          const pane = paneOf.get(t.id);
-          const inBc = !!bcIds?.has(t.id);
           return (
-            <div
+            <VTab
               key={t.id}
-              role="tab"
-              data-id={t.id}
-              aria-selected={active}
-              aria-label={`${tabLabel(title, status, marker, t.readOnly)}${pane ? `, panel ${pane}` : ""}${inBc ? ", recibe la difusión" : ""}`}
-              tabIndex={focusId === t.id ? 0 : -1}
-              onMouseDown={(e) => {
-                if (e.button === 1) {
-                  e.preventDefault();
-                  onClose(t.id);
-                } else {
-                  // El clic no enfoca la pestaña: el foco sigue en la terminal (ver TabBar).
-                  e.preventDefault();
-                  if (e.button !== 0) return;
-                  onSelect(t.id);
-                  drag.begin(e, t.id);
-                  if (editing !== t.id) props.onFocusTab?.(t.id);
-                }
-              }}
-              onDoubleClick={() => rename(t.id)}
-              onContextMenu={(e) => {
-                e.preventDefault();
-                onSelect(t.id);
-                setMenu({ x: e.clientX, y: e.clientY, items: tabMenuItems(t, states[t.id], props, () => rename(t.id)) });
-              }}
-              title={`${title}${t.title ? ` (${t.session.name})` : ""}\nArrastra para mover · doble clic: renombrar · clic derecho: opciones · clic medio: cerrar`}
-              className={`${rowBase} ${rowState(active)} ${focusable} ${drag.dragId === t.id ? "opacity-50" : ""} ${
-                drag.target?.id === t.id ? dropMark(drag.target.after ? "bottom" : "top") : ""
-              } ${inBc ? (active ? "shadow-[inset_2px_0_0_0_var(--bc-mark)]" : "shadow-[inset_2px_0_0_0_var(--warn)]") : ""}`}
-              // Difusión: borde izquierdo de aviso. En la activa el fondo es el del tema de terminal: el color se
-              // mezcla con --term-fg (como el punto de estado) para mantener >= 3:1.
-              style={inBc && active ? ({ "--bc-mark": "color-mix(in oklab, var(--warn) 60%, var(--term-fg))" } as React.CSSProperties) : undefined}
-            >
-              {pane && !collapsed && (
-                <span
-                  aria-hidden
-                  title={`Panel ${pane} de la vista dividida`}
-                  className={`shrink-0 min-w-4 h-4 px-1 grid place-items-center rounded border text-[10.5px] font-semibold leading-none tabular-nums ${
-                    active ? "border-term-fg/50 text-term-fg" : "border-field-line text-fg"
-                  }`}
-                >
-                  {pane}
-                </span>
-              )}
-              <SessionIcon type={t.session.type} size={13} quick={isQuickSession(t.session)} />
-              {collapsed ? (
-                <>
-                  {/* Abajo a la izquierda: abajo a la derecha tapaba el rayo de conexión rápida. */}
-                  <StatusDot
-                    status={status}
-                    active={active}
-                    className={`absolute bottom-0.5 left-0.5 ring-1 ${active ? "ring-term" : "ring-[var(--chrome)]"}`}
-                  />
-                  {pane ? (
-                    <span
-                      aria-hidden
-                      title={`Panel ${pane} de la vista dividida`}
-                      className={`absolute -top-0.5 -left-0.5 min-w-3.5 h-3.5 px-0.5 grid place-items-center rounded-sm text-[9.5px] font-semibold leading-none tabular-nums border ${
-                        active ? "bg-term border-term-fg/50 text-term-fg" : "bg-chrome border-field-line text-fg"
-                      }`}
-                    >
-                      {pane}
-                    </span>
-                  ) : (
-                    t.readOnly && <ReadOnlyMark size={10} className="absolute top-0 left-0.5" />
-                  )}
-                  {marker && (
-                    <span
-                      className={marker === "alert" ? "absolute top-0.5 right-0.5 w-1.5 h-1.5 rounded-full bg-danger" : "absolute top-1 right-0 w-[3px] h-3 rounded-full bg-accent"}
-                      title={marker === "alert" ? "Alerta por palabra clave" : "Salida nueva sin ver"}
-                    />
-                  )}
-                </>
-              ) : (
-                <>
-                  {editing === t.id ? (
-                    <input
-                      autoFocus
-                      aria-label="Nuevo nombre de la pestaña"
-                      className="field !h-6 !px-1.5 flex-1 min-w-0 !text-[12px]"
-                      defaultValue={title}
-                      onMouseDown={(e) => e.stopPropagation()}
-                      onFocus={(e) => e.currentTarget.select()}
-                      onBlur={(e) => commit(t.id, e.currentTarget.value)}
-                      onKeyDown={(e) => {
-                        e.stopPropagation();
-                        if (e.key === "Enter") {
-                          e.currentTarget.blur();
-                          keys.focusTab(t.id);
-                        }
-                        if (e.key === "Escape") {
-                          setEditing(null);
-                          keys.focusTab(t.id);
-                        }
-                      }}
-                    />
-                  ) : (
-                    <span className={`truncate flex-1 min-w-0 ${t.title ? "italic" : ""}`}>{title}</span>
-                  )}
-                  {t.readOnly && <ReadOnlyMark />}
-                  {inBc && (
-                    <span
-                      title="Recibe lo que envías desde Notas, catálogo y botones (difusión)"
-                      className={`shrink-0 grid place-items-center ${active ? "text-[var(--bc-mark)]" : "text-warn"}`}
-                    >
-                      <Radio aria-hidden size={12} />
-                    </span>
-                  )}
-                  {marker === "alert" ? (
-                    <span aria-hidden className="text-[11px] font-semibold text-danger shrink-0" title="Alerta por palabra clave">
-                      ▲
-                    </span>
-                  ) : marker === "activity" ? (
-                    <span aria-hidden className="w-[3px] h-3.5 rounded-full bg-accent shrink-0" title="Salida nueva sin ver" />
-                  ) : null}
-                  <TabEnd status={status} active={active} tabIndex={focusId === t.id ? 0 : -1} title={title} onClose={() => onClose(t.id)} />
-                </>
-              )}
-            </div>
+              tab={t}
+              active={active}
+              status={states[t.id]?.status ?? "connecting"}
+              marker={marker}
+              pane={paneOf.get(t.id)}
+              bc={!!bcIds?.has(t.id)}
+              editing={editing === t.id}
+              focusable={focusId === t.id}
+              dragging={drag.dragId === t.id}
+              drop={drag.target?.id === t.id ? (drag.target.after ? "bottom" : "top") : null}
+              collapsed={collapsed}
+              act={act}
+            />
           );
         })}
         <button

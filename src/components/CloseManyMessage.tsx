@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { CloseScope, CloseSummary, namesPreview, plural } from "../lib/closeAll";
+import type { BackendActivity } from "../lib/appClose";
 
 interface Props {
   scope: CloseScope;
@@ -9,10 +10,14 @@ interface Props {
   /** Alguna de estas pestañas está a la vista en la vista dividida. */
   split: boolean;
   toolsOpen: boolean;
+  /** Al salir de la app: lo del backend que también se corta (servidores, monitoreo, herramientas, scripts) y el CLI Lab. */
+  quit?: BackendActivity & { lab: boolean };
 }
 
+const SERVER_NAMES: Record<string, string> = { tftp: "TFTP", ftp: "FTP", http: "HTTP", syslog: "Syslog", snmptrap: "de traps SNMP" };
+
 /** Aviso de "Cerrar todas / las demás / las de la derecha": qué se corta y qué se conserva. */
-export function CloseManyMessage({ scope, summary: s, broadcast, split, toolsOpen }: Props) {
+export function CloseManyMessage({ scope, summary: s, broadcast, split, toolsOpen, quit }: Props) {
   const rest = [
     s.local && plural(s.local, "terminal local", "terminales locales"),
     s.disconnected && plural(s.disconnected, "pestaña desconectada", "pestañas desconectadas"),
@@ -44,7 +49,14 @@ export function CloseManyMessage({ scope, summary: s, broadcast, split, toolsOpe
     items.push(
       `${s.logging === 1 ? "1 pestaña graba" : `${s.logging} pestañas graban`} log: el archivo se cierra y lo grabado queda en disco.`,
     );
-  if (toolsOpen) items.push("Herramientas sigue abierta: el monitoreo y los servidores no se detienen.");
+  if (quit) {
+    if (quit.servers.length)
+      items.push(`Se detiene${quit.servers.length === 1 ? " el servidor" : "n los servidores"} ${quit.servers.map((x) => SERVER_NAMES[x] ?? x).join(", ")}.`);
+    if (quit.monitors) items.push("Se detiene el monitoreo de equipos.");
+    if (quit.jobs) items.push(`Se ${quit.jobs === 1 ? "corta 1 herramienta" : `cortan ${quit.jobs} herramientas`} en curso (traceroute, iperf o speedtest).`);
+    if (quit.scripts) items.push(`Se ${quit.scripts === 1 ? "detiene 1 script" : `detienen ${quit.scripts} scripts`} en ejecución.`);
+    if (quit.lab) items.push("El CLI Lab en ejecución se detiene.");
+  } else if (toolsOpen) items.push("Herramientas sigue abierta: el monitoreo y los servidores no se detienen.");
 
   return (
     <div className="whitespace-normal space-y-2">

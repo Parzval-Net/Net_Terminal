@@ -196,7 +196,8 @@ pub fn parse_ping(success: bool, text: &str, wall_ms: f64) -> (bool, Option<f64>
             .to_string();
         return (false, None, Some(reason));
     }
-    let re = RTT.get_or_init(|| Regex::new(r"(?i)(?:time|tiempo|zeit|temps|tempo|durée)\s*[=<]\s*([\d.,]+)\s*ms").unwrap());
+    // Windows en español abrevia "tiempo<1m" (sin la "s") para menos de 1 ms.
+    let re = RTT.get_or_init(|| Regex::new(r"(?i)(?:time|tiempo|zeit|temps|tempo|durée)\s*[=<]\s*([\d.,]+)\s*ms?\b").unwrap());
     let rtt = re
         .captures(text)
         .and_then(|c| c[1].replace(',', ".").parse::<f64>().ok())
@@ -302,11 +303,9 @@ mod tests {
         assert_eq!(down(true, "1 packets transmitted, 1 received"), "Sin respuesta");
     }
 
-    /// Salida de Windows en español para tiempos menores a 1 ms. A CONFIRMAR con un equipo real:
-    /// según Windows en español el texto es "tiempo<1m" (sin "s"); el regex exige "ms" y el
-    /// RTT sale como el tiempo de pared del proceso (decenas de ms) en vez de 1 ms.
+    /// Salida de Windows en español para tiempos menores a 1 ms: "tiempo<1m" (sin "s"). Antes el
+    /// RTT caía al tiempo de pared del proceso (decenas de ms) en vez de 1 ms.
     #[test]
-    #[ignore = "a confirmar: Windows es-ES imprime 'tiempo<1m'; hoy el RTT cae al tiempo de pared"]
     fn ping_windows_spanish_sub_millisecond_without_s() {
         assert_eq!(parse_ping(true, "Respuesta desde 192.0.2.1: bytes=32 tiempo<1m TTL=64", 777.0).1, Some(1.0));
     }

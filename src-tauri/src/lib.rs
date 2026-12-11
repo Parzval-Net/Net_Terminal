@@ -1,3 +1,4 @@
+mod appclose;
 mod auditrules;
 mod autofill;
 mod backups;
@@ -479,7 +480,8 @@ async fn connect(
 }
 
 // async: corre fuera del hilo principal, que entrega la salida al webview; así una
-// ráfaga de salida no deja las teclas en cola.
+// ráfaga de salida no deja las teclas en cola. Cada invoke corre en su propia tarea: el orden lo
+// garantiza la interfaz (src/lib/connWrite.ts), con a lo más una escritura en vuelo por conexión.
 #[tauri::command(async)]
 fn write(id: String, data: String, app: tauri::AppHandle, state: State<'_, AppState>) -> Result<(), String> {
     // Una sesión tomada por un script no recibe lo tecleado: se mezclaría con el script.
@@ -488,6 +490,19 @@ fn write(id: String, data: String, app: tauri::AppHandle, state: State<'_, AppSt
         return Err(scripts::BUSY.into());
     }
     state.conns.write(&id, data.as_bytes())
+}
+
+/// Control de flujo de la salida: la interfaz confirma los bytes que xterm ya procesó (en lotes de
+/// 256 KB, ver `connection::Flow`). async: no pasa por el hilo principal, que entrega la salida.
+#[tauri::command(async)]
+fn ack_data(id: String, bytes: u64, state: State<'_, AppState>) {
+    state.conns.ack(&id, bytes)
+}
+
+/// La pestaña de la conexión se ve (o deja de verse): solo se pausa la lectura de la que se ve.
+#[tauri::command(async)]
+fn flow_visible(id: String, visible: bool, state: State<'_, AppState>) {
+    state.conns.set_visible(&id, visible)
 }
 
 #[tauri::command(async)]
@@ -632,6 +647,14 @@ fn read_note(name: String, state: State<'_, AppState>) -> Result<String, String>
 fn save_note(name: String, content: String, state: State<'_, AppState>) -> Result<(), String> {
     data_ready(&state)?;
     notes::save(&state.notes_dir(), &name, &content)
+}
+
+/// Crea una nota sin reemplazar ninguna (también una con otra capitalización o protegida): Notas la usa
+/// para guardar aparte cambios locales que no pudo unir con un cambio externo.
+#[tauri::command(async)]
+fn note_create_new(name: String, content: String, state: State<'_, AppState>) -> Result<(), String> {
+    data_ready(&state)?;
+    notes::create(&state.notes_dir(), &name, &content)
 }
 
 #[tauri::command(async)]
@@ -829,6 +852,7 @@ fn mcp_configure(
     marked: Option<Vec<String>>,
     scopes: Option<std::collections::HashMap<String, bool>>,
     audit: Option<bool>,
+    actions: Option<bool>,
     app: tauri::AppHandle,
     state: State<'_, AppState>,
 ) -> Result<String, String> {
@@ -838,7 +862,7 @@ fn mcp_configure(
     let scopes = mcp::DataScopes { logs: scope("logs"), backups: scope("backups"), notes: scope("notes") };
     state.mcp.configure(
         app.clone(),
-        mcp::McpConfig { enabled, port, token, require_approval, read_only, visibility, scopes, audit: audit.unwrap_or(false) },
+        mcp::McpConfig { enabled, port, token, require_approval, read_only, visibility, scopes, audit: audit.unwrap_or(false), actions: actions.unwrap_or(false) },
     )
 }
 
@@ -1288,7 +1312,9 @@ fn macos_menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::
                     &P::hide(app, None)?,
                     &P::hide_others(app, None)?,
                     &P::separator(app)?,
-                    &P::quit(app, None)?,
+                    // Salir propio en vez del predefinido: `terminate:` cierra sin pasar por
+                    // `ExitRequested` y no se podía pedir confirmación con sesiones activas.
+                    &MenuItem::with_id(app, "quit", "Salir de NetTerminal", true, Some("CmdOrCtrl+Q"))?,
                 ],
             )?,
             &Submenu::with_items(
@@ -1405,6 +1431,20 @@ fn disable_native_zoom(app: &tauri::AppHandle) {
     }
 }
 
+/// Lo que se hace antes de que el proceso termine: `process::exit` no corre los Drop, así que los logs
+/// abiertos se cierran aquí (la línea a medias de un log enmascarado queda en disco), los cifrados se
+/// vacían con su bloque de cierre y las llaves de la bóveda y de la nota abierta se borran de memoria.
+/// Lo llaman `RunEvent::Exit` y el instalador de actualizaciones en Windows, que sale con
+/// `process::exit(0)` sin pasar por ese evento.
+pub(crate) fn flush_on_exit(app: &tauri::AppHandle) {
+    if let Some(state) = app.try_state::<AppState>() {
+        state.conns.stop_all_logging();
+        datacrypt::flush_all(None);
+        state.creds.lock();
+        state.secure_notes.lock();
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     extend_path();
@@ -1416,6 +1456,19 @@ pub fn run() {
         .on_menu_event(|app, event| {
             if event.id() == "settings" {
                 let _ = app.emit("open-settings", ());
+            } else if event.id() == "quit" && !appclose::intercept(app) {
+                appclose::quit(app);
+            }
+        })
+        // La X de la ventana, Alt+F4 o "Cerrar ventana" de la barra de tareas: se confirma como
+        // al salir (la app tiene una sola ventana; cerrarla cierra la app).
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                if appclose::intercept(window.app_handle()) {
+                    api.prevent_close();
+                } else {
+                    window.app_handle().state::<appclose::CloseGate>().approve();
+                }
             }
         })
         .setup(|app| {
@@ -1464,6 +1517,7 @@ pub fn run() {
                 creds.attach_data(sh);
             }
             app.manage(updates::Pending::default());
+            app.manage(appclose::CloseGate::default());
             app.manage(AppState {
                 store: if encrypted { SessionStore::deferred(&data_dir) } else { SessionStore::new(&data_dir) },
                 conns: ConnectionManager::default(),
@@ -1481,6 +1535,12 @@ pub fn run() {
                 crypt,
             });
             datamode::install_notifier(app.handle());
+            {
+                let app = app.handle().clone();
+                logfile::set_notifier(std::sync::Arc::new(move |issue| {
+                    let _ = app.emit("log-issue", issue);
+                }));
+            }
             // Bloqueo automático de la bóveda según los ajustes guardados, sin esperar a la interfaz
             // (que lo vuelve a enviar al cargar; si no llega, igual queda aplicado).
             {
@@ -1491,6 +1551,9 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            appclose::app_close_ack,
+            appclose::app_close_cancel,
+            appclose::app_quit,
             list_sessions,
             save_session,
             delete_session,
@@ -1499,6 +1562,8 @@ pub fn run() {
             list_serial_ports,
             connect,
             write,
+            ack_data,
+            flow_visible,
             resize,
             disconnect,
             send_break,
@@ -1515,6 +1580,7 @@ pub fn run() {
             list_notes,
             read_note,
             save_note,
+            note_create_new,
             rename_note,
             delete_note,
             search_notes,
@@ -1653,16 +1719,19 @@ pub fn run() {
             std::process::exit(1);
         }
     };
-    app.run(|app, event| {
-        // La llave de la bóveda y la de la nota abierta se borran de memoria al salir.
-        if let tauri::RunEvent::Exit = event {
-            if let Some(state) = app.try_state::<AppState>() {
-                // Lo pendiente de los logs cifrados queda en disco antes de salir.
-                datacrypt::flush_all(None);
-                state.creds.lock();
-                state.secure_notes.lock();
+    app.run(|app, event| match event {
+        // Salida pedida por código (no la del reinicio de una actualización, que Tauri no deja
+        // detener, ni la de la última ventana ya cerrada): pasa por la misma confirmación.
+        tauri::RunEvent::ExitRequested { code: Some(code), api, .. }
+            if code != tauri::RESTART_EXIT_CODE && !app.webview_windows().is_empty() =>
+        {
+            if appclose::intercept(app) {
+                api.prevent_exit();
             }
         }
+        // La llave de la bóveda y la de la nota abierta se borran de memoria al salir.
+        tauri::RunEvent::Exit => flush_on_exit(app),
+        _ => {}
     });
 }
 

@@ -54,19 +54,48 @@ export function useAppLayout({ fontSize, floatingSidebar, activeId }: { fontSize
   // el panel vuelve sola); 3) si aun así no cabe, el panel se superpone con un ancho reducido.
   // Mínimo de terminal: ~60 columnas del tamaño de letra actual más el relleno de xterm.
   const minTerm = minTermFor(fontSize);
-  const [rootW, setRootW] = useState(0);
-  const [vtabsW, setVtabsW] = useState(0);
+  // Anchos medidos de la ventana y de las pestañas verticales. Van en un ref, no en estado: cada
+  // píxel de cambio de ventana redibujaba App aunque el reparto (lo único que se usa) no cambiara.
+  const widths = useRef({ rootW: 0, vtabsW: 0 });
+  const [, setRelayout] = useState(0);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const rowRef = useRef<HTMLDivElement | null>(null);
   const areaRef = useRef<HTMLDivElement | null>(null);
+  const layoutIn = {
+    ...widths.current,
+    focusMode,
+    sidebarOpen,
+    sidebarW: sidebarWidth,
+    toolsActive: activeId === "tools",
+    panelOpen: commandsOpen || notesOpen,
+    panelW: notesWidth,
+    minTerm,
+  };
+  const layout = panelLayout(layoutIn);
+  const { sidebarAutoHidden, sidebarHiddenBy, sidebarShown, panelOverlay, panelWidth } = layout;
+  /** Entradas y reparto del último render, para comparar al medir. */
+  const lastIn = useRef(layoutIn);
+  lastIn.current = layoutIn;
+  const lastOut = useRef(layout);
+  lastOut.current = layout;
   useEffect(() => {
     const root = rootRef.current;
     const row = rowRef.current;
     if (!root || !row) return;
     const measure = () => {
-      setRootW(root.clientWidth);
       // Las pestañas verticales ocupan el borde izquierdo de la fila: el área de terminal empieza tras ellas.
-      setVtabsW(areaRef.current?.offsetLeft ?? 0);
+      widths.current = { rootW: root.clientWidth, vtabsW: areaRef.current?.offsetLeft ?? 0 };
+      // Se redibuja solo si cambia el reparto que usa la app (no su ancho de terminal, que nadie lee).
+      const next = panelLayout({ ...lastIn.current, ...widths.current });
+      const prev = lastOut.current;
+      if (
+        next.sidebarAutoHidden !== prev.sidebarAutoHidden ||
+        next.sidebarHiddenBy !== prev.sidebarHiddenBy ||
+        next.sidebarShown !== prev.sidebarShown ||
+        next.panelOverlay !== prev.panelOverlay ||
+        next.panelWidth !== prev.panelWidth
+      )
+        setRelayout((n) => n + 1);
     };
     measure();
     const ro = new ResizeObserver(measure);
@@ -76,18 +105,8 @@ export function useAppLayout({ fontSize, floatingSidebar, activeId }: { fontSize
     if (areaRef.current) ro.observe(areaRef.current);
     return () => ro.disconnect();
   }, []);
-  const layoutIn = {
-    rootW,
-    vtabsW,
-    focusMode,
-    sidebarOpen,
-    sidebarW: sidebarWidth,
-    toolsActive: activeId === "tools",
-    panelOpen: commandsOpen || notesOpen,
-    panelW: notesWidth,
-    minTerm,
-  };
-  const { sidebarAutoHidden, sidebarHiddenBy, sidebarShown, panelOverlay, panelWidth } = panelLayout(layoutIn);
+  /** Entradas del reparto con los anchos medidos al momento (para los arrastres, entre renders). */
+  const liveIn = () => ({ ...layoutIn, ...widths.current });
   useEffect(() => persist("notesOpen", notesOpen), [notesOpen]);
   useEffect(() => persist("notesWidth", notesWidth), [notesWidth]);
 
@@ -202,8 +221,8 @@ export function useAppLayout({ fontSize, floatingSidebar, activeId }: { fontSize
     },
     resizeNotes: (w: number) => setNotesWidth(Math.max(260, Math.min(w, window.innerWidth * 0.7))),
     /** Límites del arrastre: lo que el reparto dibujaría, para que al soltar nada salte a otro ancho. */
-    panelMax: () => Math.min(window.innerWidth * 0.7, panelDragMax(layoutIn)),
-    sidebarMax: () => sidebarDragMax(layoutIn),
+    panelMax: () => Math.min(window.innerWidth * 0.7, panelDragMax(liveIn())),
+    sidebarMax: () => sidebarDragMax(liveIn()),
     /**
      * Durante el arrastre del borde de la barra de sesiones (`null` al soltar): el panel derecho acoplado
      * se achica o crece como lo hará el reparto, y la barra flotante lleva su contenedor con ella.
@@ -211,7 +230,7 @@ export function useAppLayout({ fontSize, floatingSidebar, activeId }: { fontSize
     previewSidebar: (w: number | null) => {
       if (peekRef.current) peekRef.current.style.width = `${w ?? sidebarWidth}px`;
       const panel = rowRef.current?.querySelector<HTMLElement>("[data-side-panel]");
-      if (panel) panel.style.width = `${w === null ? panelWidth : panelLayout({ ...layoutIn, sidebarW: w }).panelWidth}px`;
+      if (panel) panel.style.width = `${w === null ? panelWidth : panelLayout({ ...liveIn(), sidebarW: w }).panelWidth}px`;
     },
     resizeSidebar: (w: number) => {
       const first = sidebarPending.current === null;

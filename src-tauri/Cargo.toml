@@ -1,6 +1,6 @@
 [package]
 name = "net-terminal"
-version = "0.9.29"
+version = "0.9.30"
 description = "Cliente SSH, Telnet y Serial liviano y multiplataforma"
 repository = "https://github.com/Parzval-Net/Net_Terminal"
 license-file = "../LICENSE.md"
@@ -61,6 +61,9 @@ cbc = "0.2"
 # en nivel trace. La app no instala un logger, así que no se pierde salida.
 suppaftp = { version = "13.1", default-features = false, features = ["rustls-ring", "no-log"] }
 rustls-platform-verifier = "0.7"
+# TCP keepalive de Telnet/TCP con tiempo e intervalo propios (std no los expone). Es el mismo
+# socket2 0.6 que ya traen hyper-util/reqwest: no agrega crates.
+socket2 = "0.6"
 
 # termios de la PTY local (carácter de borrado para SSH); ya venía con portable-pty.
 [target.'cfg(unix)'.dependencies]

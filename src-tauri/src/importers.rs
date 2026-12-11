@@ -235,6 +235,7 @@ fn finish(mut s: Session, w: &mut Warn) -> Option<Session> {
     s.tunnels = None;
     s.platform = None;
     s.highlight = None;
+    s.term_theme = None;
     s.legacy_ssh = None;
     s.folder = s.folder.as_deref().and_then(folder_from_path);
     match s.session_type {
@@ -1808,6 +1809,7 @@ Host j7\n  HostName 192.0.2.7\n  User $(id)\n";
         s.legacy_ssh = Some(true);
         s.platform = Some("vrp5".into());
         s.highlight = Some("x".into());
+        s.term_theme = Some("produccion".into());
         s.tunnels = Some(vec![]);
         s.folder = Some("A/../B\\C/".into());
         s.identity_file = Some("\"~/.ssh/id\"".into());
@@ -1817,6 +1819,7 @@ Host j7\n  HostName 192.0.2.7\n  User $(id)\n";
         assert!(r.id.is_empty() && r.created_at.is_empty());
         assert!(r.ssh_args.is_none() && r.on_connect.is_none() && r.legacy_ssh.is_none() && r.platform.is_none());
         assert!(r.highlight.is_none() && r.tunnels.is_none());
+        assert!(r.term_theme.is_none(), "los importadores de otros clientes no fijan el esquema de color");
         assert_eq!(r.folder.as_deref(), Some("A/../B/C"));
         assert_eq!(r.identity_file.as_deref(), Some("~/.ssh/id"));
         // Telnet/Raw no llevan usuario, llave ni jump host.

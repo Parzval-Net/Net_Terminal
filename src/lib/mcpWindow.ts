@@ -12,6 +12,7 @@
  * Lógica pura, sin React: la prueban scripts/tests/mcpWindow.test.mjs.
  */
 import type { Risk } from "./packs";
+import { HIDDEN } from "./hiddenChars";
 
 /** Duraciones que ofrece la interfaz (minutos). */
 export const WINDOW_MINUTES = [5, 15, 60] as const;
@@ -108,7 +109,7 @@ export function autoApprove(
   const cmd = req.detail;
   if (typeof cmd !== "string" || !cmd.trim()) return { auto: false, reason: "vacío" };
   if (cmd.includes("\n") || cmd.includes("\r")) return { auto: false, reason: "varias líneas" };
-  if (CONTROL.test(cmd)) return { auto: false, reason: "caracteres de control" };
+  if (CONTROL.test(cmd) || HIDDEN.test(cmd)) return { auto: false, reason: "caracteres de control" };
   if ([...cmd].length > AUTO_MAX_CHARS) return { auto: false, reason: "largo" };
   const r = engine.risk(cmd);
   if (r !== "read") return { auto: false, reason: r };
@@ -125,6 +126,14 @@ export function lineRisks(detail: string, risk: (cmd: string) => Risk): { line: 
     .map((line) => ({ line, risk: risk(line) }));
 }
 
+/**
+ * ¿Se marca el riesgo en cada línea? Solo si hay varias y no todas tienen el mismo: cuando coinciden, el riesgo
+ * ya está en el encabezado del diálogo y repetirlo en cada línea es ruido (el color de la línea se mantiene).
+ */
+export function showLineBadges(rows: readonly { risk: Risk }[]): boolean {
+  return rows.length > 1 && rows.some((r) => r.risk !== rows[0].risk);
+}
+
 /** ¿Se puede ofrecer la ventana para esta solicitud? (comandos de una conexión, no abrir sesiones). */
 export const canOfferWindow = (req: WindowRequest) => AUTO_TOOLS.has(req.tool) && !!req.connection;
 
@@ -135,6 +144,22 @@ export const minutesLeft = (w: ConsultWindow, now: number) => Math.max(0, Math.c
 export const BATCH_TOOL = "run_commands";
 /** Comandos máximos de un lote (el mismo MAX_BATCH de mcp_tools.rs). */
 export const BATCH_MAX = 10;
+/** Acciones de agentes que envían comandos (procedimiento de CLI Lab y descubrimiento de topología). */
+export const LAB_TOOL = "run_procedure";
+export const DISCOVER_TOOL = "discover_topology";
+/** Acciones de agentes que escriben notas: nunca por ventana ni con riesgo de comando. */
+export const NOTE_TOOLS: readonly string[] = ["create_note", "append_note"];
+
+/**
+ * Herramientas de varias líneas (una por comando en `detail`) que la ventana puede aprobar, con su tope:
+ * los mismos `window_lines` de mcp_tools.rs. Solo si cada línea califica por separado.
+ */
+export const MULTI_LINE_TOOLS: Readonly<Record<string, number>> = { [BATCH_TOOL]: BATCH_MAX };
+/** Acciones de agentes que envían comandos: siempre con el diálogo (la ventana nunca las aprueba). */
+export const ACTION_COMMAND_TOOLS: readonly string[] = [LAB_TOOL, DISCOVER_TOOL];
+
+/** La solicitud envía comandos a un equipo (su `detail` son comandos con riesgo), no texto de una nota ni abrir una sesión. */
+export const sendsCommands = (tool: string) => AUTO_TOOLS.has(tool) || Object.hasOwn(MULTI_LINE_TOOLS, tool) || ACTION_COMMAND_TOOLS.includes(tool);
 
 /** Decisión de la ventana (la misma forma que devuelve `autoApprove`). */
 export type WindowDecision = ReturnType<typeof autoApprove>;
@@ -145,14 +170,17 @@ export type WindowDecision = ReturnType<typeof autoApprove>;
  * - Sin clave de agente (cliente sin `Mcp-Session-Id`) nunca se aprueba sin diálogo: todos los
  *   anónimos compartirían la misma ventana.
  * - Un lote de `run_commands` se aprueba solo si cada línea, por separado, pasa `one` como si fuera un
- *   `run_command` de esa línea; basta una que no para mostrar el diálogo con el lote completo.
+ *   `run_command` de esa línea y no supera su tope; basta una que no para mostrar el diálogo completo.
+ *   Las acciones de agentes (procedimientos, descubrimiento, notas) y abrir sesiones nunca (`one` las
+ *   rechaza por herramienta).
  * Rust vuelve a exigir lo mismo (cliente identificado, cada línea dentro del tope y sin control).
  */
 export function autoApproveBatch(req: WindowRequest, one: (r: WindowRequest) => WindowDecision): WindowDecision {
   if (!req.client_key) return { auto: false, reason: "agente sin sesión MCP" };
-  if (req.tool !== BATCH_TOOL) return one(req);
+  const max = Object.hasOwn(MULTI_LINE_TOOLS, req.tool) ? MULTI_LINE_TOOLS[req.tool] : 0;
+  if (!max) return one(req);
   const lines = typeof req.detail === "string" ? req.detail.split("\n") : [];
-  if (!lines.length || lines.length > BATCH_MAX) return { auto: false, reason: "lote" };
+  if (!lines.length || lines.length > max) return { auto: false, reason: "lote" };
   for (let i = 0; i < lines.length; i++) {
     const d = one({ ...req, tool: "run_command", detail: lines[i] });
     if (!d.auto) return { auto: false, reason: `línea ${i + 1}: ${d.reason}` };

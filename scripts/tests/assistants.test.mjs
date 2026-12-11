@@ -57,18 +57,18 @@ const targets = [{ tabId: "a", name: "sw-a" }];
 const conn = () => "c";
 
 // Detener deja de esperar la línea en curso al instante (antes esperaba el plazo por comando).
+// La línea en curso queda colgada hasta que la prueba la suelta: sin plazos que dependan de la carga.
 let finished = false;
+let release;
+const gate = new Promise((r) => (release = r));
 const slowExec = async (_c, cmd) => {
-  await new Promise((r) => setTimeout(r, 1500));
+  setTimeout(() => L.stopLab(), 0);
+  await gate;
   finished = true;
   return { ok: true, output: `sw#${cmd}\nsw#` };
 };
-const t0 = Date.now();
 const p = L.runLab(targets, ["show tech-support", "show version"], { stopOnError: true, parallel: 1, answer: false, conn, exec: slowExec });
-setTimeout(() => L.stopLab(), 50);
 const stopped = await p;
-const took = Date.now() - t0;
-assert.ok(took < 1000, `Detener tardó ${took} ms`);
 assert.equal(finished, false, "la línea en curso no terminó: no se la esperó");
 assert.equal(stopped.running, false);
 assert.equal(stopped.items[0].status, "stopped");
@@ -77,7 +77,8 @@ assert.equal(stopped.items[0].steps.length, 1);
 assert.equal(stopped.items[0].steps[0].note, L.STOP_NOTE);
 assert.equal(L.isLabRunning(), false);
 // El trabajo abandonado termina después sin romper nada (ni un rechazo sin atender).
-await new Promise((r) => setTimeout(r, 1600));
+release();
+await new Promise((r) => setTimeout(r, 0));
 assert.equal(finished, true);
 
 // Un secreto de 2 caracteres no queda en el eco del equipo (visor, informe).

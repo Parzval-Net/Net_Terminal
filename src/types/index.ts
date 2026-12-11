@@ -22,6 +22,8 @@ export interface Session {
   flow_control?: "none" | "software" | "hardware";
   /** Perfil de resaltado: "default" (según ajustes), "off" o id de fabricante. */
   highlight?: string;
+  /** Esquema de color de la terminal de esta sesión (id de un preset); sin valor, el de Ajustes. Solo afecta al panel de la terminal. */
+  term_theme?: string;
   /** Comandos que se envían al conectar (uno por línea). */
   on_connect?: string;
   /** Qué envía Enter: "cr" (por defecto), "lf" o "crlf". */
@@ -92,6 +94,8 @@ export const tabTitle = (t: Tab) => t.title?.trim() || t.session.name;
 export interface TabState {
   status: ConnStatus;
   logPath: string | null;
+  /** El log no se puede escribir (disco lleno, sin permiso): motivo. Se borra al retomarse o detenerse. */
+  logError?: string | null;
 }
 
 /** Descripción corta del destino: user@host:port, COM3 · 9600 8N1, etc. */

@@ -32,6 +32,9 @@ const sessions = [
   created_at: new Date(now - i * 86400000).toISOString(),
   // Demo: una sesión con contraseña guardada (indicador de llave en la barra de estado).
   ...(name === "sw-acceso-norte" ? { save_password: true } : {}),
+  // ?scene=new-termtheme: producción (fondo rojizo) y laboratorio (verde) por sesión, además del esquema global.
+  ...(new URLSearchParams(location.search).get("scene") === "new-termtheme" && name === "fw-perimetro" ? { term_theme: "produccion" } : {}),
+  ...(new URLSearchParams(location.search).get("scene") === "new-termtheme" && name === "router-antiguo" ? { term_theme: "laboratorio" } : {}),
 }));
 
 // ?nodist=1: dist-sw01 sin sesión guardada (solo se alcanza saltando desde core-sw01): la ruta es core-sw01 › dist-sw01 › sw-acceso-01.
@@ -107,7 +110,15 @@ Destination/Mask    Proto   Pre  Cost      Flags NextHop         Interface
 
 <ar-wan01>`;
 
+// ?scene=ansi16: salida con los 16 colores ANSI (normales, brillantes, fondo y texto) para revisar la legibilidad de un esquema.
+const ANSI16 = (() => {
+  const names = ["negro", "rojo", "verde", "amarillo", "azul", "magenta", "cian", "blanco"];
+  const row = (base) => names.map((n, i) => `\x1b[${base + i}m${n.padEnd(9)}\x1b[0m`).join("");
+  return `\x1b[1mcore-sw01#\x1b[0m show colors\r\nNormales   ${row(30)}\r\nBrillantes ${row(90)}\r\nTexto sin color y \x1b[4msubrayado\x1b[0m\r\ncore-sw01#`;
+})();
+
 let terminalFor = (s) => {
+  if (new URLSearchParams(location.search).get("scene") === "ansi16") return ANSI16;
   if (s.highlight === "huawei") return HUAWEI;
   if (s.type === "local") return "\x1b[32muser@laptop\x1b[0m:\x1b[34m~\x1b[0m$ ";
   return CISCO.replaceAll("core-sw01", s.name);
@@ -201,6 +212,15 @@ if (location.search.includes("automark=1")) settings.autoMarkCommands = true;
 if (location.search.includes("scene=new-servers")) settings.serverGuard = { tftp: { bind: "192.0.2.250", allow: "192.0.2.0/24, 198.51.100.7", idle: 30 } };
 // ?term=<id>: tema de terminal preseleccionado (capturas de temas).
 settings.terminalTheme = new URLSearchParams(location.search).get("term") ?? "auto";
+// ?scene=new-schemes*: dos esquemas propios de ejemplo (ficticios) en Ajustes › Apariencia.
+if ((new URLSearchParams(location.search).get("scene") ?? "").startsWith("new-scheme")) {
+  const ocean = { background: "#101820", foreground: "#d5dbe3", cursor: "#6fa3e8", cursorAccent: "#101820", selectionBackground: "#2a3c52", black: "#1b2430", red: "#e5707a", green: "#7fc98f", yellow: "#e0c070", blue: "#6fa3e8", magenta: "#c08fe0", cyan: "#63c7c0", white: "#d5dbe3", brightBlack: "#4b5a6e", brightRed: "#f28b94", brightGreen: "#9be0a9", brightYellow: "#f0d38c", brightBlue: "#8fbcf5", brightMagenta: "#d6a9f0", brightCyan: "#85ddd7", brightWhite: "#f5f8fc" };
+  settings.terminalSchemes = [
+    { id: "u-demo0001", name: "Oceano de prueba", dark: true, theme: ocean },
+    { id: "u-demo0002", name: "Papel de prueba", dark: false, theme: { ...ocean, background: "#fbf7ee", foreground: "#33322e", cursor: "#2f5d9c", cursorAccent: "#fbf7ee", selectionBackground: "#d8cfb4", black: "#33322e", red: "#a8322d", green: "#2f6b3a", yellow: "#7a5b00", blue: "#2f5d9c", magenta: "#7b3f98", cyan: "#1f6f6a", white: "#6b685f", brightBlack: "#5a574f", brightRed: "#8f2823", brightGreen: "#245a30", brightYellow: "#6b4f00", brightBlue: "#244f87", brightMagenta: "#6a3283", brightCyan: "#195d59", brightWhite: "#8a867b" } },
+  ];
+  if (new URLSearchParams(location.search).get("scene") === "new-schemes-use") settings.terminalTheme = "u-demo0001";
+}
 // ?logsdir=1: carpeta de logs elegida por el usuario (modo portable, con su aviso).
 let logsDir = location.search.includes("logsdir=1") ? "/Volumes/USB/Logs-NOC" : "";
 if (logsDir) settings.logsDir = logsDir;
@@ -521,6 +541,8 @@ if (new URLSearchParams(location.search).has("mcp")) {
     mcpVisibility: new URLSearchParams(location.search).get("mcp") === "all" ? "all" : "marked",
     mcpMarked: [sessions[0]?.id, "local"].filter(Boolean),
     mcpAudit: true,
+    // &mcp=acciones: con las acciones de agentes encendidas (topología, CLI Lab y notas).
+    mcpActions: new URLSearchParams(location.search).get("mcp") === "acciones",
   });
 }
 /** Lo que la interfaz respondió al "servidor MCP" simulado (decisiones y consultas), para QA. */
@@ -577,8 +599,8 @@ const handlers = {
   get_settings: () => settings,
   save_settings: () => null,
   save_topology: () => null,
-  app_version: () => "0.9.29",
-  update_check: () => ({ current: "0.9.29", latest: "0.9.29", newer: false, url: "", notes: "", published: "", supported: true, reason: null }),
+  app_version: () => "0.9.30",
+  update_check: () => ({ current: "0.9.30", latest: "0.9.30", newer: false, url: "", notes: "", published: "", supported: true, reason: null }),
   app_repo: () => "Parzval-Net/Net_Terminal",
   cmdpacks_list: () => [],
   list_notes: () => [
@@ -947,7 +969,7 @@ const handlers = {
   bundle_inspect: ({ password }) => {
     if (password !== "respaldo-de-prueba") throw "Contraseña incorrecta, o el archivo está dañado o fue modificado";
     return {
-      token: "tok1", app: "0.9.29", created: "2026-11-02T10:00:00Z",
+      token: "tok1", app: "0.9.30", created: "2026-11-02T10:00:00Z",
       sessions: [
         { id: "b1", name: "core-sw03", type: "ssh", host: "192.0.2.3", username: "admin", folder: "Sitio Central/Core", created_at: "" },
         { id: "b2", name: "sw-acceso-norte", type: "telnet", host: "203.0.113.99", folder: "Sucursales/Norte", created_at: "" },
@@ -1946,6 +1968,16 @@ Object.assign(scenes, {
     emit("mcp-approval", { id: "a3", tool: "send_command", target: "core-sw01", detail: "show clock\nconfigure terminal\ninterface Gi1/0/4\n shutdown\nreload", connection: conn, client: "Claude Code", client_key: "k1" });
   },
   "s-ai-mcp": settingsAt("Agentes IA"),
+  // Con &mcp=acciones: aprobación de un procedimiento de CLI Lab (riesgo por línea y confirmación de corte),
+  // de un descubrimiento de vecinos y de una nota nueva (texto tal cual, sin riesgo).
+  "approval-actions": async () => {
+    await open("core-sw01");
+    await wait(1200);
+    const conn = [...connSessions.keys()].pop();
+    emit("mcp-approval", { id: "a4", tool: "run_procedure", target: "core-sw01", detail: "configure terminal\nvlan 20\n name voz\nend\nwrite memory", subject: "Procedimiento de CLI Lab «vlan»", connection: conn, client: "Claude Code", client_key: "k1" });
+    emit("mcp-approval", { id: "a5", tool: "discover_topology", target: "core-sw01", detail: "show cdp neighbors detail\nshow lldp neighbors detail\nshow interfaces status", subject: "Descubrir vecinos para Topología (comandos de cisco)", connection: conn, client: "Claude Code", client_key: "k1" });
+    emit("mcp-approval", { id: "a6", tool: "create_note", target: "Ventana sábado", detail: "Cambio de uplink en core-sw01\n\nValidar Gi1/0/3 hacia dist-sw01 (192.0.2.2)", subject: "Nota nueva", connection: null, client: "Claude Code", client_key: "k1" });
+  },
   macro: async () => { await open("core-sw01"); await click("Nuevo botón"); },
   "cmd-editor": async () => { await open("core-sw01"); await click("Comandos"); await click("Agregar un comando propio"); },
   // Nueva sesión con túneles, contraseña guardada y un error de validación visibles.
@@ -1953,7 +1985,7 @@ Object.assign(scenes, {
     await click("Nueva sesión");
     await wait(300);
     const d = [...document.querySelectorAll("details")].find((x) => x.textContent.includes("Túneles SSH"));
-    if (d) d.open = true;
+    if (d) { d.open = true; d.scrollIntoView({ block: "end" }); }
     await click("Agregar túnel");
     await click("Agregar túnel");
     const pw = [...document.querySelectorAll("label")].find((l) => l.textContent.trim().startsWith("Guardar contraseña"))?.querySelector("input");
@@ -2120,6 +2152,78 @@ Object.assign(scenes, {
   },
   // Terminal con comandos marcados (?automark=1) y resaltado de la pestaña: la escena de shoot.mjs teclea y luego llama a __newScene.
   "new-term": async () => { await open("core-sw01"); },
+  // Esquema de color por sesión: core-sw01 con el global; fw-perimetro con «Producción» (activa) y router-antiguo con «Laboratorio».
+  ansi16: async () => { await open("core-sw01"); },
+  "new-termtheme": async () => { await open("core-sw01"); await open("router-antiguo"); await open("fw-perimetro"); },
+  // Hoja de atajos (paleta › «atajos»).
+  "new-shortcuts": async () => {
+    await open("core-sw01"); await wait(300); key("k"); await wait(300);
+    typeInto(document.querySelector('[role="dialog"] input'), "atajos"); await wait(300);
+    document.querySelector('[role="dialog"] input').dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await wait(400);
+  },
+  // Buscador de Ajustes: encuentra «Tamaño» y resalta la fila.
+  "new-settingsearch": async () => {
+    await open("core-sw01"); await click("Ajustes"); await wait(300);
+    typeInto(document.querySelector('input[aria-label="Buscar ajuste"]'), "tamano"); await wait(300);
+    document.querySelector('[aria-label="Ajustes encontrados"] button')?.click();
+    await wait(500);
+  },
+  // Pestañas que no caben (ventana angosta con vista dividida): botón con la lista de todas.
+  "new-tablist": async () => {
+    await scenes.split(); await wait(300);
+    document.querySelector('button[aria-label^="Todas las pestañas"]')?.click();
+    await wait(300);
+  },
+  // Diálogo de sesión con la galería de esquemas desplegada (selector por sesión).
+  "new-sessiontheme": async () => {
+    key("n");
+    await wait(300);
+    const d = [...document.querySelectorAll("details")].find((x) => x.textContent?.includes("Esquema de color de la terminal"));
+    if (d) { d.open = true; d.scrollIntoView({ block: "end" }); }
+    await wait(300);
+  },
+  // Ajustes › Apariencia con esquemas propios, hasta la galería.
+  "new-schemes": async () => {
+    await open("core-sw01"); await click("Ajustes"); await wait(300);
+    const g = [...document.querySelectorAll("div")].find((x) => x.textContent === "Mis esquemas (2 de 50)");
+    g?.scrollIntoView({ block: "center" });
+    await wait(300);
+  },
+  // Igual, con el esquema propio elegido como tema de terminal.
+  "new-schemes-use": async () => { await scenes["new-schemes"](); },
+  // Editor de paleta de «Oceano de prueba» con un azul poco legible (para ver el aviso de contraste).
+  "new-schemeedit": async () => {
+    await open("core-sw01"); await click("Ajustes"); await wait(300);
+    document.querySelector('[aria-label="Editar colores: Oceano de prueba"]')?.click();
+    await wait(400);
+    const hex = document.querySelector('input[aria-label="Hexadecimal: Azul"]');
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(hex, "#1a3a6a");
+    hex.dispatchEvent(new Event("input", { bubbles: true }));
+    await wait(400);
+  },
+  // Editor de «Papel de prueba» con verde, amarillo y blanco poco legibles; el botón «Ajustar a contraste AA» los corrige.
+  "new-schemefit": async () => {
+    await open("core-sw01"); await click("Ajustes"); await wait(300);
+    document.querySelector('[aria-label="Editar colores: Papel de prueba"]')?.click();
+    await wait(400);
+    for (const [name, v] of [["Verde", "#40a02b"], ["Amarillo", "#df8e1d"], ["Blanco", "#e6e6e6"]]) {
+      const hex = document.querySelector(`input[aria-label="Hexadecimal: ${name}"]`);
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(hex, v);
+      hex.dispatchEvent(new Event("input", { bubbles: true }));
+      await wait(150);
+    }
+    await wait(300);
+  },
+  // Diálogo de importación con un esquema Xresources pegado.
+  "new-schemeimport": async () => {
+    await open("core-sw01"); await click("Ajustes"); await wait(300);
+    await click("Importar esquema…"); await wait(300);
+    const ta = document.querySelector('textarea[aria-label="Texto del esquema"]');
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(ta, "! Esquema de ejemplo (ficticio)\n*.foreground: #d5dbe3\n*.background: #101820\n*.cursorColor: #6fa3e8\n*.color0: #1b2430\n*.color1: #e5707a\n*.color2: #7fc98f\n*.color3: #e0c070\n*.color4: #6fa3e8\n*.color5: #c08fe0\n*.color6: #63c7c0\n*.color7: #d5dbe3\n");
+    ta.dispatchEvent(new Event("input", { bubbles: true }));
+    await wait(500);
+  },
   // Pestaña en solo lectura: candado en la pestaña y en la barra de estado.
   "new-readonly": async () => {
     await open("ar-wan01"); await open("core-sw01");

@@ -3,14 +3,35 @@
 // enlazados en el ejecutable (dependencias normales alcanzables desde net-terminal, todas las
 // plataformas; sin las de build ni de desarrollo).
 // Uso (tras `npm ci` y con cargo en el PATH): `node scripts/licenses/generar-avisos.mjs`.
+// Con `--solo-paletas` actualiza solo la sección «Paletas de color» (origen y licencia de los temas de terminal,
+// scripts/licenses/paletas.mjs) del archivo existente, sin npm ni cargo.
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { TITULO, bloquePaletas } from "./paletas.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const LICENSE_FILE = /^(licen[cs]e|copying|unlicense)([-._].*)?$/i;
 const NOTICE_FILE = /^notice([-._].*)?$/i;
+
+if (process.argv.includes("--solo-paletas")) {
+  const file = join(root, "THIRD_PARTY_NOTICES.md");
+  const cur = readFileSync(file, "utf8");
+  const bloque = bloquePaletas();
+  const from = cur.indexOf(`\n${TITULO}\n`);
+  let out;
+  if (from >= 0) {
+    const next = cur.indexOf("\n## ", from + 1 + TITULO.length);
+    out = cur.slice(0, from + 1) + bloque + "\n" + cur.slice(next + 1);
+  } else {
+    const at = cur.indexOf("\n## Avisos de copyright\n");
+    if (at < 0) throw new Error("No se encontró dónde insertar «Paletas de color»");
+    out = cur.slice(0, at + 1) + bloque + "\n" + cur.slice(at + 1);
+  }
+  writeFileSync(file, out.replace(/\n{3,}/g, "\n\n"));
+  process.exit(0);
+}
 
 /** Archivos de licencia y NOTICE de un paquete. */
 function licenseFiles(dir) {
@@ -151,6 +172,7 @@ const lines = [
   "",
   table(rust),
   "",
+  bloquePaletas(),
   "## Avisos de copyright",
   "",
   "Líneas de copyright tomadas del archivo de licencia de cada paquete. Los paquetes sin línea de copyright en su archivo de licencia se rigen por el texto de la sección siguiente.",

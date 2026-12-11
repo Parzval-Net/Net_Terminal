@@ -1,4 +1,5 @@
 import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { failText } from "../lib/errors";
 import { invoke } from "@tauri-apps/api/core";
 import { notesCall } from "../lib/api";
 import type { ITheme } from "@xterm/xterm";
@@ -13,6 +14,7 @@ import { fontStack } from "../lib/theme";
 import { isMac, modLabel } from "../lib/platform";
 import { PanelResize, panelClass } from "./PanelResize";
 import { plural } from "../lib/plural";
+import { externalSyncQueue, type SyncIO } from "../lib/noteSync";
 
 /** Atajos del editor de notas: Ctrl o ⌘ más Enter (sin la tecla extra que usan los atajos globales de la app). */
 const sendKey = isMac ? "⌘" : "Ctrl+";
@@ -135,6 +137,12 @@ export const NotesPanel = memo(function NotesPanel(p: Props) {
   const [matchCase, setMatchCase] = useState(false);
   const saveTimer = useRef<number | undefined>(undefined);
   const pendingSave = useRef<{ name: string; content: string; secure: boolean } | null>(null);
+  /** Lo último que Notas leyó o guardó en el disco de la nota abierta (sin protección): detecta cambios externos. */
+  const base = useRef<{ name: string; text: string } | null>(null);
+  /** Guardado en vuelo: un cambio externo espera a que termine antes de leer el disco. */
+  const saving = useRef<Promise<void>>(Promise.resolve());
+  /** Conciliación con un cambio externo en curso: el autoguardado por tiempo espera (no se pierde). */
+  const holding = useRef(0);
   // Nota protegida abierta: el texto descifrado vive solo en `content` y se borra al bloquear.
   const [unlocked, setUnlocked] = useState(false);
   const unlockedRef = useRef(false);
@@ -157,8 +165,26 @@ export const NotesPanel = memo(function NotesPanel(p: Props) {
   const flushSave = useCallback(async () => {
     window.clearTimeout(saveTimer.current);
     const job = pendingSave.current;
-    if (!job) return;
+    if (!job) return saving.current;
     pendingSave.current = null;
+    let done = () => {};
+    const prev = saving.current;
+    saving.current = new Promise<void>((r) => (done = r));
+    await prev;
+    try {
+      await writeJob(job);
+    } finally {
+      done();
+    }
+  }, []);
+
+  /** Autoguardado por tiempo: si hay una conciliación con un cambio externo en curso, espera. */
+  const autoFlush = () => {
+    if (holding.current > 0) saveTimer.current = window.setTimeout(autoFlush, 300);
+    else void flushSave();
+  };
+
+  const writeJob = async (job: { name: string; content: string; secure: boolean }) => {
     if (job.secure) {
       const ok = await notesCall("note_save_secure", { name: job.name, content: job.content }).then(
         () => true,
@@ -171,10 +197,14 @@ export const NotesPanel = memo(function NotesPanel(p: Props) {
         setContent("");
       }
     } else {
-      await notesCall("save_note", { name: job.name, content: job.content }).catch((e) => flash(`No se pudo guardar: ${e}`));
+      const ok = await notesCall("save_note", { name: job.name, content: job.content }).then(
+        () => true,
+        (e) => (flash(`No se pudo guardar: ${e}`), false),
+      );
+      if (ok) base.current = { name: job.name, text: job.content };
     }
     setSaved(true);
-  }, []);
+  };
 
   /** Guarda lo pendiente, borra la llave del backend y el texto descifrado de la memoria. */
   const lockNote = useCallback(
@@ -213,6 +243,7 @@ export const NotesPanel = memo(function NotesPanel(p: Props) {
         flash(`No se pudo abrir ${name}: ${e}`);
         return;
       }
+      base.current = { name, text };
       setCurrent(name);
       setContent(text);
       setSaved(true);
@@ -227,6 +258,7 @@ export const NotesPanel = memo(function NotesPanel(p: Props) {
     let name = "Nota";
     for (let i = 2; list.some((n) => n.name === name); i++) name = `Nota ${i}`;
     await notesCall("save_note", { name, content: "" });
+    base.current = { name, text: "" };
     await refresh();
     setCurrent(name);
     setContent("");
@@ -246,18 +278,55 @@ export const NotesPanel = memo(function NotesPanel(p: Props) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // El CLI Lab guardó una nota: aparece en la lista y, si es la abierta y no hay cambios sin
-  // guardar aquí, se recarga (si no, el autoguardado de Notas pisaría lo guardado en el Lab).
+  // CLI Lab o un agente guardó una nota: aparece en la lista y, si es la abierta, se concilia con lo
+  // que hay aquí (noteSync.ts), de a un aviso por vez: sin cambios locales se recarga; con cambios, se
+  // suma lo agregado al final o, si la nota cambió de otra forma, lo local se guarda aparte sin
+  // reemplazar ninguna nota. Lo local nunca se descarta: si no se puede guardar, queda sin guardar.
+  const openRef = useRef({ current, isProtected });
+  openRef.current = { current, isProtected };
+  const syncQueue = useRef<((name: string, appended?: string) => Promise<void>) | null>(null);
+  if (!syncQueue.current) {
+    const io: SyncIO = {
+      isOpen: (n) => openRef.current.current === n && !openRef.current.isProtected,
+      hold: (on) => {
+        holding.current += on ? 1 : -1;
+      },
+      settled: () => saving.current,
+      read: (n) => notesCall<string>("read_note", { name: n }),
+      base: (n) => (base.current?.name === n ? base.current.text : undefined),
+      setBase: (n, text) => {
+        base.current = { name: n, text };
+      },
+      pending: (n) => (pendingSave.current?.name === n && !pendingSave.current.secure ? pendingSave.current.content : null),
+      show: (n, text, pending) => {
+        window.clearTimeout(saveTimer.current);
+        pendingSave.current = pending ? { name: n, content: text, secure: false } : null;
+        setContent(text);
+        setSaved(!pending);
+      },
+      save: (n, text) =>
+        notesCall("save_note", { name: n, content: text }).then(
+          () => ((base.current = { name: n, text }), true),
+          () => false,
+        ),
+      create: (n, text) =>
+        notesCall("note_create_new", { name: n, content: text }).then(
+          () => true as const,
+          (e) => (/ya existe/i.test(String(e)) ? ("exists" as const) : String(e)),
+        ),
+      notice: (m) => flash(m),
+    };
+    syncQueue.current = externalSyncQueue(io);
+  }
   useEffect(() => {
     const onSaved = (e: Event) => {
-      const name = (e as CustomEvent<{ name: string }>).detail?.name;
+      const d = (e as CustomEvent<{ name: string; appended?: string }>).detail;
       refresh();
-      if (name && name === current && !isProtected && !pendingSave.current)
-        notesCall<string>("read_note", { name }).then(setContent, () => {});
+      if (d?.name) syncQueue.current?.(d.name, d.appended).finally(refresh);
     };
     window.addEventListener("nt-note-saved", onSaved);
     return () => window.removeEventListener("nt-note-saved", onSaved);
-  }, [current, isProtected, refresh]);
+  }, [refresh]);
 
   useEffect(() => {
     if (tool !== "search" || query.trim().length < 2) return setResults(null);
@@ -394,7 +463,7 @@ export const NotesPanel = memo(function NotesPanel(p: Props) {
     setSaved(false);
     pendingSave.current = { name: current, content: text, secure: isProtected };
     window.clearTimeout(saveTimer.current);
-    saveTimer.current = window.setTimeout(flushSave, 600);
+    saveTimer.current = window.setTimeout(autoFlush, 600);
   };
 
   const commitRename = async (to: string) => {
@@ -404,6 +473,7 @@ export const NotesPanel = memo(function NotesPanel(p: Props) {
     await flushSave();
     try {
       const name = await notesCall<string>("rename_note", { from, to });
+      if (base.current?.name === from) base.current = { name, text: base.current.text };
       await refresh();
       setCurrent(name);
     } catch (e) {
@@ -579,7 +649,7 @@ export const NotesPanel = memo(function NotesPanel(p: Props) {
                 }}
               />
               <MenuItem icon={<Pencil size={13} />} label="Renombrar" onClick={() => { if (current) setRenaming(current); setMenuOpen(false); }} />
-              <MenuItem icon={<FolderOpen size={14} />} label="Abrir carpeta de notas" onClick={() => { invoke("open_dir", { which: "notes" }); setMenuOpen(false); }} />
+              <MenuItem icon={<FolderOpen size={14} />} label="Abrir carpeta de notas" onClick={() => { invoke("open_dir", { which: "notes" }).catch((e) => flash(failText("abrir la carpeta de notas", e))); setMenuOpen(false); }} />
               <div className="my-1 border-t border-line" />
               <MenuItem
                 icon={<Trash2 size={13} />}

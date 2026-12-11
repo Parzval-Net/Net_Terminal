@@ -1,0 +1,23 @@
+{
+  "name": "Oceano de prueba",
+  "cursorColor": "#6FA3E8",
+  "selectionBackground": "#2A3C52",
+  "background": "#101820",
+  "foreground": "#D5DBE3",
+  "black": "#1B2430",
+  "red": "#E5707A",
+  "green": "#7FC98F",
+  "yellow": "#E0C070",
+  "blue": "#6FA3E8",
+  "purple": "#C08FE0",
+  "cyan": "#63C7C0",
+  "white": "#D5DBE3",
+  "brightBlack": "#4B5A6E",
+  "brightRed": "#F28B94",
+  "brightGreen": "#9BE0A9",
+  "brightYellow": "#F0D38C",
+  "brightBlue": "#8FBCF5",
+  "brightPurple": "#D6A9F0",
+  "brightCyan": "#85DDD7",
+  "brightWhite": "#F5F8FC"
+}

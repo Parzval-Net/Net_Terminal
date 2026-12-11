@@ -222,8 +222,40 @@ const req = (detail, over = {}) => ({ tool: "run_command", detail, connection: "
   assert.ok(/setWindows\(\[\]\), \[settings\.mcpToken\]/.test(hook), "cambiar el token revoca las ventanas");
 }
 
+// ---------- Acciones de agentes: nunca por ventana (siempre el diálogo) ----------
+{
+  const list = W.grantWindow([], who, 15, T0);
+  const run = (tool, lines, over = {}) => W.autoApproveBatch(req(lines.join("\n"), { tool, ...over }), (x) => W.autoApprove(list, x, T0 + MIN, E));
+  for (const tool of [W.LAB_TOOL, W.DISCOVER_TOOL]) {
+    assert.equal(W.MULTI_LINE_TOOLS[tool], undefined, tool);
+    assert.equal(run(tool, ["show cdp neighbors detail", "show lldp neighbors detail"]).auto, false, tool);
+    assert.equal(run(tool, ["show clock"]).auto, false, tool);
+    // El diálogo no ofrece abrir la ventana desde una acción.
+    assert.equal(W.canOfferWindowFor(req("show clock", { tool })), false, tool);
+    assert.equal(W.sendsCommands(tool), true, tool);
+  }
+  for (const tool of W.NOTE_TOOLS) {
+    assert.equal(run(tool, ["show clock"], { connection: null }).auto, false, tool);
+    assert.equal(run(tool, ["show clock"]).auto, false, tool);
+    assert.equal(W.canOfferWindowFor(req("show clock", { tool })), false, tool);
+    assert.equal(W.sendsCommands(tool), false, tool);
+  }
+  // Las mismas herramientas y topes que window_lines en mcp_tools.rs: solo las de comandos y el lote.
+  const rs = readFileSync(new URL("../../src-tauri/src/mcp_tools.rs", import.meta.url), "utf8");
+  const wl = rs.match(/pub fn window_lines[\s\S]*?\n}/)[0];
+  assert.ok(/MAX_BATCH: usize = 10;/.test(rs) && /BATCH_TOOL => Some\(MAX_BATCH\)/.test(wl));
+  assert.ok(!/LAB_TOOL|DISCOVER_TOOL|NOTE_/.test(wl), "window_lines no incluye acciones de agentes");
+}
+
 // ---------- Riesgo por línea y oferta de la ventana ----------
 {
+  // Riesgo en cada línea solo si hay varias y no coinciden todas (si coinciden, ya está en el encabezado).
+  assert.equal(W.showLineBadges([]), false);
+  assert.equal(W.showLineBadges([{ risk: "change" }]), false, "una sola línea");
+  assert.equal(W.showLineBadges([{ risk: "change" }, { risk: "change" }, { risk: "change" }]), false, "todas iguales");
+  assert.equal(W.showLineBadges([{ risk: "read" }, { risk: "read" }]), false);
+  assert.equal(W.showLineBadges([{ risk: "read" }, { risk: "change" }]), true, "mezcla");
+  assert.equal(W.showLineBadges([{ risk: "change" }, { risk: "disruptive" }]), true);
   const rows = W.lineRisks("show clock\nconfigure terminal\n\nreload", computeRisk);
   assert.deepEqual(rows.map((r) => r.risk), ["read", "change", "disruptive"]);
   assert.equal(W.canOfferWindow(req("x")), true);

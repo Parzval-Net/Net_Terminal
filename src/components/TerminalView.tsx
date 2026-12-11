@@ -13,11 +13,15 @@ import { ConnStatus, Session } from "../types";
 import { fontStack } from "../lib/theme";
 import { Settings, logOptions } from "../lib/settings";
 import { setLogging } from "../lib/api";
+import { writeConn } from "../lib/connWrite";
+import { OutputQueue, ackBatcher } from "../lib/outputAck";
+import { type NoRetry, hostKeyMessage, lastExit, noRetryReason } from "../lib/reconnect";
 import { alertHighlights } from "../lib/alerts";
 import { StreamHighlighter, compile, effectiveRules } from "../lib/highlight";
 import { backspaceMode, backspaceSeq, translateBackspace } from "../lib/backspace";
 import { isMac, modLabel, shortcutFor } from "../lib/platform";
 import { paneBodyStyle } from "../lib/split";
+import { attachWheelZoom } from "../lib/wheelZoom";
 import { credStatus, needsUnlock } from "../lib/credentials";
 import { VaultUnlock } from "./VaultUnlock";
 import { SCP_EXIT_EVENT, type ScpExit } from "../lib/scpVerify";
@@ -166,6 +170,8 @@ interface Props {
   readOnly?: boolean;
   /** Enciende o apaga "Marcar cada comando al enviarlo" (ajuste global; también está en el diálogo de Marcadores). */
   onAutoMark?: (on: boolean) => void;
+  /** Ctrl+rueda (⌘+rueda en macOS) sobre la terminal: +1 agranda la fuente y -1 la achica (ver lib/wheelZoom). */
+  onZoom?: (dir: 1 | -1) => void;
 }
 
 /** Lista de sugerencias (Ctrl+. por defecto, configurable). */
@@ -208,7 +214,7 @@ const dim = (s: string) => `\x1b[2m${s}\x1b[0m`;
 export const hasVisibleText = (text: string) =>
   /\S/.test(text.replace(/\x1b(?:\[[0-9;?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)?|[@-Z\\-_]|[()][0-9A-Za-z])/g, "").replace(/[\x00-\x1f\x7f]/g, " "));
 
-export const TerminalView = memo(function TerminalView({ id, session, active, visible = active, rect, onFocusPane, settings, theme, onStatus, onLog, logPath, onActivity, onEnableLegacy, onScreenHint, register, onFindState, catalog, readOnly = false, onAutoMark }: Props) {
+export const TerminalView = memo(function TerminalView({ id, session, active, visible = active, rect, onFocusPane, settings, theme, onStatus, onLog, logPath, onActivity, onEnableLegacy, onScreenHint, register, onFindState, catalog, readOnly = false, onAutoMark, onZoom }: Props) {
   const screenHintRef = useRef(onScreenHint);
   screenHintRef.current = onScreenHint;
   // "Visible" decide WebGL y el aviso de actividad; "active" (foco) decide el teclado.
@@ -257,6 +263,8 @@ export const TerminalView = memo(function TerminalView({ id, session, active, vi
   const roSent = useRef(false);
   const onAutoMarkRef = useRef(onAutoMark);
   onAutoMarkRef.current = onAutoMark;
+  const onZoomRef = useRef(onZoom);
+  onZoomRef.current = onZoom;
   const [query, setQuery] = useState("");
   /** Coincidencias de la búsqueda (posición actual y total); el addon solo las cuenta con decoraciones. */
   const [found, setFound] = useState<{ index: number; count: number } | null>(null);
@@ -302,10 +310,13 @@ export const TerminalView = memo(function TerminalView({ id, session, active, vi
     const term = new Terminal({
       fontFamily: fontStack(settings.fontFamily),
       fontSize: settings.fontSize,
+      fontWeight: settings.fontWeight,
+      fontWeightBold: settings.fontWeightBold,
       lineHeight: settings.lineHeight,
       cursorStyle: settings.cursorStyle,
       cursorBlink: settings.cursorBlink,
       scrollback: settings.scrollback,
+      minimumContrastRatio: settings.terminalMinContrast,
       allowProposedApi: true,
       macOptionIsMeta: true,
       // Enlaces OSC 8 que escribe el equipo: sin esto xterm usa confirm() + window.open con
@@ -344,11 +355,15 @@ export const TerminalView = memo(function TerminalView({ id, session, active, vi
 
     // Resaltado: se decodifica UTF-8 en streaming y se colorea por líneas. En pantallas
     // completas (vim, top, less) no se toca nada.
+    // `done` confirma al backend los bytes ya procesados por xterm (control de flujo, ver lib/outputAck).
     const hl = new StreamHighlighter(
-      (text) => term.write(text),
+      (text, done) => term.write(text, done),
       () => compiledRef.current,
       () => term.buffer.active.type === "alternate",
     );
+    // Entre el canal y el resaltado: escribe por tramos y nunca deja que xterm descarte en silencio
+    // (ver lib/outputAck). Una sola cola por pestaña, para que el orden se mantenga entre reconexiones.
+    const out = new OutputQueue((text, done) => hl.push(text, done), () => !!logPathRef.current);
 
     const setStatus = (s: ConnStatus) => {
       statusRef.current = s;
@@ -470,7 +485,7 @@ export const TerminalView = memo(function TerminalView({ id, session, active, vi
         // Solo lectura: los comandos al conectar tampoco se envían.
         if (readOnlyRef.current) return notify(`${READ_ONLY_MSG}: no se envían los comandos al conectar`);
         const sent = Date.now();
-        await invoke("write", { id: connId, data: line + newline() }).catch(() => {});
+        await writeConn(connId, line + newline()).catch(() => {});
         await waitReady(connId, sent, 5000);
       }
     };
@@ -509,10 +524,14 @@ export const TerminalView = memo(function TerminalView({ id, session, active, vi
       // Datos en binario; el cierre llega por el mismo canal como texto, detrás de los
       // últimos datos (el canal entrega en orden aunque los bloques grandes viajen por fetch).
       const onData = new Channel<ArrayBuffer | string>();
+      // Bytes de esta conexión ya procesados por xterm: el backend pausa la lectura con más de 2 MB sin confirmar.
+      const acks = ackBatcher((bytes) => void invoke("ack_data", { id: connId, bytes }).catch(() => {}));
       onData.onmessage = (buf) => {
         if (connIdRef.current !== connId) return;
-        if (typeof buf === "string") return onExit(buf);
+        // El cierre se muestra detrás de la salida que aún espera en la cola.
+        if (typeof buf === "string") return out.then(() => connIdRef.current === connId && onExit(buf));
         lastDataAt = Date.now();
+        const size = buf.byteLength;
         const text = decoder.decode(new Uint8Array(buf), { stream: true });
         tail = (tail + text).slice(-400);
         if (!established) {
@@ -520,7 +539,7 @@ export const TerminalView = memo(function TerminalView({ id, session, active, vi
           if (PROMPT.test(t) && !CREDENTIALS.test(t)) established = true;
         }
         if (tracking()) tracker.output(text, cleanTail);
-        hl.push(text);
+        out.push(text, size, acks.add);
         // Solo cuenta como salida nueva el texto visible: keepalives, movimientos de cursor o un prompt
         // que se redibuja no marcan la pestaña.
         if (!activeRef.current && !notifiedRef.current && hasVisibleText(text)) {
@@ -530,6 +549,7 @@ export const TerminalView = memo(function TerminalView({ id, session, active, vi
       };
       channels = [onData as Channel<unknown>];
       const onExit = (reason: string) => {
+        let stop: NoRetry = null;
         hl.flush();
         setStatus("closed");
         if (established || (connectedAt && Date.now() - connectedAt > 60_000)) retries = 0;
@@ -561,6 +581,13 @@ export const TerminalView = memo(function TerminalView({ id, session, active, vi
           notifyScpExit(sessionRef.current.id, reason);
           // Transferencia SCP: no se repite con Enter para no sobrescribir por accidente.
           term.write(`\r\n${dim(`── ${reason}. Transferencia terminada: puedes cerrar esta pestaña ──`)}\r\n`);
+        } else if (!manualClose && (stop = noRetryReason(reason, t, lastExit(connId))) && (stop === "hostkey" || sessionRef.current.auto_reconnect)) {
+          // Llave del equipo cambiada (ssh rechaza en cada intento), fin normal o `exit` deliberado: no se reconecta solo.
+          const why =
+            stop === "hostkey"
+              ? hostKeyMessage(sessionRef.current.host ?? "", sessionRef.current.port)
+              : "La sesión terminó normalmente: no se reconecta sola · Enter: reconectar";
+          term.write(`\r\n${dim(`── ${reason}. ${why} ──`)}\r\n`);
         } else if (!manualClose && sessionRef.current.auto_reconnect && !established && AUTH_REJECTED.test(t)) {
           // Credencial rechazada: reintentar solo con la misma contraseña puede bloquear la cuenta (TACACS, RADIUS, AD).
           term.write(`\r\n${dim(`── ${reason}. El equipo rechazó la credencial: no se reconecta solo para no bloquear la cuenta · Enter: reintentar ──`)}\r\n`);
@@ -589,18 +616,23 @@ export const TerminalView = memo(function TerminalView({ id, session, active, vi
         term.focus();
       }
       try {
+        const [cols, rows] = [term.cols, term.rows];
         await invoke("connect", {
           id: connId,
           // Modo de Retroceso ya resuelto: con BS, la PTY de ssh borra con ^H y se lo informa al servidor.
           session: { ...s, backspace: backspaceMode(s) },
-          cols: term.cols,
-          rows: term.rows,
+          cols,
+          rows,
           onData,
         });
         if (disposed || connIdRef.current !== connId) {
           invoke("disconnect", { id: connId }).catch(() => {});
           return;
         }
+        // Un cambio de tamaño mientras conectaba no llegó (la conexión aún no existía): se reenvía.
+        if (term.cols !== cols || term.rows !== rows) invoke("resize", { id: connId, cols: term.cols, rows: term.rows }).catch(() => {});
+        // Control de flujo: el backend solo pausa la lectura de la conexión que se ve.
+        if (!activeRef.current || document.hidden) invoke("flow_visible", { id: connId, visible: false }).catch(() => {});
         if (statusRef.current === "connecting") {
           setStatus("connected");
           connectedAt = Date.now();
@@ -636,9 +668,11 @@ export const TerminalView = memo(function TerminalView({ id, session, active, vi
       cancelRetry();
       if (statusRef.current === "closed") return;
       invoke("disconnect", { id: connIdRef.current }).catch(() => {});
-      hl.flush();
       setStatus("closed");
-      term.write(`\r\n${dim("── Desconectado. Presiona Enter para reconectar ──")}\r\n`);
+      out.then(() => {
+        hl.flush();
+        term.write(`\r\n${dim("── Desconectado. Presiona Enter para reconectar ──")}\r\n`);
+      });
     };
 
     // ---------- Sugerencias de comandos ----------
@@ -1028,7 +1062,7 @@ export const TerminalView = memo(function TerminalView({ id, session, active, vi
       const s = sessionRef.current;
       if (s.local_echo) term.write(data.replace(/\r/g, "\r\n").replace(/[\x7f\b]/g, "\b \b"));
       const out = s.newline && s.newline !== "cr" ? data.replace(/\r/g, newline()) : data;
-      invoke("write", { id: connIdRef.current, data: out }).catch(() => {});
+      writeConn(connIdRef.current, out).catch(() => {});
     }
 
     // Al equipo solo le llega el tamaño final de un arrastre (un window-change por columna redibuja su prompt).
@@ -1192,6 +1226,12 @@ export const TerminalView = memo(function TerminalView({ id, session, active, vi
       if (settingsRef.current.rightClickPaste) paste();
     };
     hostRef.current!.addEventListener("contextmenu", onContextMenu);
+    // Ctrl+rueda (⌘+rueda en macOS): zoom de la fuente. Con reporte de ratón activo la rueda es de la aplicación.
+    const detachWheelZoom = attachWheelZoom(hostRef.current!, window, {
+      isMac,
+      blocked: () => term.modes.mouseTrackingMode !== "none",
+      onStep: (dir) => onZoomRef.current?.(dir),
+    });
 
     let frame = 0;
     const observer = new ResizeObserver(() => {
@@ -1228,20 +1268,20 @@ export const TerminalView = memo(function TerminalView({ id, session, active, vi
         const data = text.replace(/\r?\n/g, newline());
         if (lineDelayMs <= 0) {
           autoMark();
-          await invoke("write", { id: connIdRef.current, data });
+          await writeConn(connIdRef.current, data);
           return;
         }
         const lines = data.split(/(?<=\r\n|\r(?!\n)|(?<!\r)\n)/);
         for (const line of lines) {
           if (disposed || statusRef.current !== "connected" || readOnlyRef.current) break;
           autoMark();
-          await invoke("write", { id: connIdRef.current, data: line });
+          await writeConn(connIdRef.current, line);
           await new Promise((r) => setTimeout(r, lineDelayMs));
         }
       },
       type: (text) => {
         if (readOnlyRef.current) return notify(READ_ONLY_MSG);
-        if (statusRef.current === "connected") invoke("write", { id: connIdRef.current, data: text }).catch(() => {});
+        if (statusRef.current === "connected") writeConn(connIdRef.current, text).catch(() => {});
         term.focus();
       },
       disconnect,
@@ -1314,6 +1354,7 @@ export const TerminalView = memo(function TerminalView({ id, session, active, vi
       unlockResolve.current?.(false);
       releaseChannels();
       cancelRetry();
+      out.dispose();
       hl.dispose();
       if (lineRun) lineRun.stop = true;
       window.clearTimeout(flashTimer);
@@ -1331,6 +1372,7 @@ export const TerminalView = memo(function TerminalView({ id, session, active, vi
       suggestRef.current = null;
       host.removeEventListener("contextmenu", onContextMenu);
       host.removeEventListener("paste", onNativePaste, true);
+      detachWheelZoom();
       invoke("disconnect", { id: connIdRef.current }).catch(() => {});
       forgetTermSize(id);
       term.dispose();
@@ -1349,18 +1391,24 @@ export const TerminalView = memo(function TerminalView({ id, session, active, vi
     if (!term) return;
     term.options.fontFamily = fontStack(settings.fontFamily);
     term.options.fontSize = settings.fontSize;
+    term.options.fontWeight = settings.fontWeight;
+    term.options.fontWeightBold = settings.fontWeightBold;
     term.options.lineHeight = settings.lineHeight;
     term.options.cursorStyle = settings.cursorStyle;
     term.options.cursorBlink = settings.cursorBlink;
     term.options.scrollback = settings.scrollback;
+    term.options.minimumContrastRatio = settings.terminalMinContrast;
     fitRef.current?.fit();
   }, [
     settings.fontFamily,
     settings.fontSize,
+    settings.fontWeight,
+    settings.fontWeightBold,
     settings.lineHeight,
     settings.cursorStyle,
     settings.cursorBlink,
     settings.scrollback,
+    settings.terminalMinContrast,
   ]);
 
   // WebGL solo en la pestaña visible: Chromium limita los contextos WebGL activos y, con
@@ -1412,6 +1460,18 @@ export const TerminalView = memo(function TerminalView({ id, session, active, vi
     });
     return () => cancelAnimationFrame(frame);
   }, [active]);
+  // Control de flujo (src-tauri/src/connection.rs, `Flow`): el backend solo pausa la lectura de la
+  // conexión que se ve. Con la pestaña detrás de otra o la ventana oculta o minimizada lee al ritmo del
+  // equipo, para que el log, las alertas, los scripts y MCP no queden al ritmo de un webview oculto.
+  useEffect(() => {
+    const send = () => {
+      const conn = connIdRef.current;
+      if (conn) invoke("flow_visible", { id: conn, visible: visible && !document.hidden }).catch(() => {});
+    };
+    send();
+    document.addEventListener("visibilitychange", send);
+    return () => document.removeEventListener("visibilitychange", send);
+  }, [visible]);
   // Un diálogo de la pestaña no sobrevive a que deje de verse (cambio de pestaña con el teclado): su trampa de foco
   // quedaría activa sin que se vea. Un pegado pendiente se cancela: no se escribe nada.
   useEffect(() => {

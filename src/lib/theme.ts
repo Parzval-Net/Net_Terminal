@@ -1,5 +1,8 @@
 import { useEffect, useState } from "react";
 import type { ITheme } from "@xterm/xterm";
+import { canonicalThemeId } from "./themeAlias";
+
+export { RETIRED_PRESETS, canonicalThemeId } from "./themeAlias";
 
 export interface TermPreset {
   id: string;
@@ -59,7 +62,7 @@ export const presets: TermPreset[] = [
     dark: false,
     theme: t("#ffffff", "#24292f", "#2563eb", "rgba(37,99,235,0.20)", [
       "#24292f", "#cf222e", "#116329", "#8a6100", "#0550ae", "#8250df", "#1b7c83", "#6e7781",
-      "#57606a", "#a40e26", "#1a7f37", "#9a6700", "#0969da", "#7c4ddb", "#3192aa", "#8c959f",
+      "#535c66", "#a40e26", "#1a7f37", "#9f6c0c", "#0969da", "#7140cd", "#0e6c81", "#606872",
     ]),
   },
   {
@@ -148,23 +151,15 @@ export const presets: TermPreset[] = [
     ]),
   },
   {
-    // https://github.com/catppuccin/alacritty (catppuccin-latte.toml)
-    id: "catppuccin-latte",
-    name: "Catppuccin Latte",
-    dark: false,
-    theme: t("#eff1f5", "#4c4f69", "#dc8a78", "#acb0be", [
-      "#5c5f77", "#d20f39", "#40a02b", "#df8e1d", "#1e66f5", "#ea76cb", "#179299", "#acb0be",
-      "#6c6f85", "#d20f39", "#40a02b", "#df8e1d", "#1e66f5", "#ea76cb", "#179299", "#bcc0cc",
-    ]),
-  },
-  {
-    // https://github.com/alacritty/alacritty-theme (themes/monokai.toml), paleta clásica de monokai.nl
+    // Paleta propia de NetTerminal: fondo pardo oscuro y colores cálidos saturados, con contraste AA (4,5:1)
+    // en el texto y en los ANSI de color. Conserva el id "monokai" (el preset al que reemplaza, cuya
+    // paleta no tiene licencia verificable) para que quien lo tenía elegido no pierda su ajuste.
     id: "monokai",
-    name: "Monokai",
+    name: "Cálido oscuro",
     dark: true,
-    theme: t("#272822", "#f8f8f2", "#f8f8f0", "#49483e", [
-      "#272822", "#f92672", "#a6e22e", "#f4bf75", "#66d9ef", "#ae81ff", "#a1efe4", "#f8f8f2",
-      "#75715e", "#f92672", "#a6e22e", "#f4bf75", "#66d9ef", "#ae81ff", "#a1efe4", "#f9f8f5",
+    theme: t("#26231e", "#f2ede1", "#f5e6c8", "#4a4337", [
+      "#3a352d", "#f2607a", "#a8d65a", "#eec07a", "#5fc9e0", "#b994f5", "#8fe0d0", "#e8e2d4",
+      "#968e7a", "#ff7d93", "#bfe57a", "#f7d397", "#85d7ea", "#cdb0f8", "#aeeadf", "#faf7ef",
     ]),
   },
   {
@@ -188,23 +183,113 @@ export const presets: TermPreset[] = [
     ]),
   },
   {
+    // Colores oficiales de https://github.com/sainnhe/everforest (palette.md, contraste medio), MIT. Everforest no
+    // define los 16 ANSI: la asignación (rojo, verde, amarillo, azul, púrpura y aqua a sus ANSI) es de NetTerminal.
+    id: "everforest-dark",
+    name: "Everforest oscuro",
+    dark: true,
+    theme: t("#2d353b", "#d3c6aa", "#d3c6aa", "#543a48", [
+      "#475258", "#e67e80", "#a7c080", "#dbbc7f", "#7fbbb3", "#d699b6", "#83c092", "#d3c6aa",
+      "#859289", "#e67e80", "#a7c080", "#dbbc7f", "#7fbbb3", "#d699b6", "#83c092", "#d3c6aa",
+    ]),
+  },
+  {
     id: "solarized-dark",
     name: "Solarized oscuro",
     dark: true,
     theme: t("#002b36", "#839496", "#93a1a1", "#073642", solarizedAnsi),
   },
   {
-    id: "solarized-light",
-    name: "Solarized claro",
+    // Paleta propia de NetTerminal (tono Papel); colores de texto ajustados con fitScheme (4,5:1 o más contra el fondo).
+    id: "papel",
+    name: "Papel",
     dark: false,
-    theme: t("#fdf6e3", "#657b83", "#586e75", "#eee8d5", solarizedAnsi),
+    theme: t("#f7f7f5", "#2b2d33", "#2e6ed5", "#d9dde6", [
+      "#2b2d33", "#cc3e40", "#338121", "#956a08", "#2f71cb", "#a650a9", "#037e89", "#6e7178",
+      "#555860", "#b63136", "#217102", "#825c00", "#2461b7", "#934297", "#106e75", "#4a4d53",
+    ]),
+  },
+  {
+    // Paleta propia de NetTerminal (tono Crema); colores de texto ajustados con fitScheme (4,5:1 o más contra el fondo).
+    id: "crema",
+    name: "Crema",
+    dark: false,
+    theme: t("#fbf5e6", "#3b3a33", "#a0522d", "#ebdfbd", [
+      "#3b3a33", "#c5452c", "#597b00", "#926a04", "#3d6fa8", "#a0527c", "#1d7e6e", "#747164",
+      "#5b584d", "#b1361c", "#4d6b00", "#815c01", "#2f5f96", "#8f436e", "#046e5f", "#504d41",
+    ]),
+  },
+  {
+    // Paleta propia de NetTerminal (tono Niebla); colores de texto ajustados con fitScheme (4,5:1 o más contra el fondo).
+    id: "niebla",
+    name: "Niebla",
+    dark: false,
+    theme: t("#e9eef3", "#26323f", "#3269c7", "#cbd7e5", [
+      "#26323f", "#bc3d5a", "#0f7a5c", "#826900", "#3269c7", "#7e57bc", "#0f7495", "#626d7a",
+      "#485561", "#a7304f", "#086a51", "#705c08", "#275ab2", "#7049a6", "#04657f", "#404953",
+    ]),
+  },
+  {
+    // Paleta propia de NetTerminal (tono Menta); colores de texto ajustados con fitScheme (4,5:1 o más contra el fondo).
+    id: "menta",
+    name: "Menta",
+    dark: false,
+    theme: t("#eef7f1", "#22332b", "#048141", "#cde5d6", [
+      "#22332b", "#bf4842", "#048141", "#846f0c", "#3373b3", "#9d5797", "#077e78", "#65746c",
+      "#4b5d53", "#ab3a36", "#007039", "#736100", "#2564a0", "#8b4a86", "#0c6d6a", "#43514a",
+    ]),
+  },
+  {
+    // Paleta propia de NetTerminal para distinguir de un vistazo las pestañas de producción: fondo rojo
+    // oscuro. Texto y colores ANSI con 4,5:1 o más contra el fondo (WCAG AA; lo comprueba una prueba).
+    id: "produccion",
+    name: "Producción",
+    dark: true,
+    theme: t("#2a1014", "#f7e9e9", "#ffd0d0", "#6a2a34", [
+      "#4a2229", "#ff9393", "#8fe3a0", "#f2d27a", "#92b9ff", "#e8a3ea", "#80dcdc", "#f0dede",
+      "#b38990", "#ffb0b0", "#b0f0bd", "#ffe6a0", "#b3cfff", "#f4c2f5", "#a6eded", "#ffffff",
+    ]),
+  },
+  {
+    // Paleta propia de NetTerminal para laboratorio y pruebas: fondo verde oscuro, mismo criterio de contraste.
+    id: "laboratorio",
+    name: "Laboratorio",
+    dark: true,
+    theme: t("#0e2a1d", "#e5f4ea", "#b8f5cf", "#25583d", [
+      "#1d4a33", "#ff9b9b", "#8ae89d", "#efd47e", "#8fbaff", "#dfa6f0", "#7fe0d4", "#dcefe2",
+      "#6fa085", "#ffb7b7", "#aef5bd", "#ffe7a3", "#b2d0ff", "#ecc4f7", "#a5f0e6", "#ffffff",
+    ]),
   },
 ];
 
-/** "auto" sigue el modo de la interfaz. */
-export function resolvePreset(id: string, appDark: boolean): TermPreset {
-  if (id === "auto") return presets[appDark ? 0 : 1];
-  return presets.find((p) => p.id === id) ?? presets[appDark ? 0 : 1];
+/** Valores del contraste mínimo de la terminal (`minimumContrastRatio` de xterm): 1 lo desactiva. */
+export const MIN_CONTRAST_VALUES = [1, 3, 4.5, 7] as const;
+
+/** Esquema que se usa con la interfaz clara y con la oscura cuando el tema es «auto» ("auto" = el de siempre). */
+export interface AutoPair {
+  light: string;
+  dark: string;
+}
+
+/**
+ * "auto" sigue el modo de la interfaz: con `pair`, el esquema elegido para ese modo (si ya no existe o es "auto",
+ * el predeterminado del modo). Un id fijo ignora `pair`.
+ */
+export function resolvePreset(id: string, appDark: boolean, custom: readonly TermPreset[] = [], pair?: AutoPair): TermPreset {
+  const fallback = presets[appDark ? 0 : 1];
+  const want = canonicalThemeId(id === "auto" ? (appDark ? pair?.dark : pair?.light) : id);
+  if (!want || want === "auto") return fallback;
+  return presets.find((p) => p.id === want) ?? custom.find((p) => p.id === want) ?? fallback;
+}
+
+/**
+ * Esquema de la terminal de una sesión: el suyo si `termTheme` es el id de un esquema que existe; si no
+ * (sin valor, borrado o desconocido), el global. Devuelve siempre un objeto estable (los de `presets`).
+ */
+export function sessionPreset(termTheme: string | undefined, fallback: TermPreset, custom: readonly TermPreset[] = []): TermPreset {
+  if (!termTheme) return fallback;
+  const id = canonicalThemeId(termTheme);
+  return presets.find((p) => p.id === id) ?? custom.find((p) => p.id === id) ?? fallback;
 }
 
 /** Sigue el modo claro/oscuro del sistema operativo. */

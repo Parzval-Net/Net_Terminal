@@ -86,6 +86,18 @@ const SHOTS = [
   // Transferencias: prueba de alcance hacia una sucursal y recuperación de un FortiGate desde el arranque.
   ["transferencias-alcance", "transfer-reach", "light", { query: "&ping=1", wait: 6500 }],
   ["transferencias-recuperacion", "transfer-recover", "light"],
+  // Esquemas de color de la terminal: por sesión, propios, importar y editor de paleta; buscador de Ajustes, hoja de atajos.
+  ["esquema-por-sesion", "new-termtheme", "light"],
+  ["esquema-sesion-dialogo", "new-sessiontheme", "light"],
+  ["esquemas-propios", "new-schemes-use", "light"],
+  ["esquema-importar", "new-schemeimport", "light"],
+  ["esquema-editor", "new-schemeedit", "light"],
+  ["esquema-ajuste-aa-antes", "new-schemefit", "light"],
+  ["esquema-ajuste-aa", "new-schemefit", "light", { eval: "[...document.querySelectorAll('button')].find((b) => b.textContent === 'Ajustar a contraste AA')?.click()" }],
+  ["esquemas-claros", "ansi16", "light", { query: "&term=niebla" }],
+  ["ajustes-buscador", "new-settingsearch", "light"],
+  ["atajos", "new-shortcuts", "light"],
+  ["atajos-oscuro", "new-shortcuts", "dark"],
   // Paleta de comandos, pantalla de inicio "Conectar a…" y medidor de fluidez (FPS).
   ["paleta", "palette", "light"],
   ["conectar-a", "empty", "light"],

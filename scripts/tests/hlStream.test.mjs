@@ -93,4 +93,110 @@ const burst = (n, tag = "") =>
   hl.dispose();
 }
 
+// Control de flujo: cada aviso de push() se cumple una vez, en orden, y recién cuando todo su texto
+// ya se escribió (y la escritura se procesó). Se cuenta la entrada, no el texto con colores.
+{
+  const { ackBatcher, ACK_BATCH } = await import("../../src/lib/outputAck.ts");
+  // xterm simulado: procesa las escrituras en orden, en otra tarea, y luego llama su callback.
+  const fakeTerm = () => {
+    const out = [];
+    const queue = [];
+    let busy = false;
+    const pump = () => {
+      busy = false;
+      for (const [s, cb] of queue.splice(0)) {
+        out.push(s);
+        cb?.();
+      }
+    };
+    return {
+      out,
+      write: (s, cb) => {
+        queue.push([s, cb]);
+        if (!busy) (busy = true), setTimeout(pump, 0);
+      },
+    };
+  };
+  let seed = 7;
+  const rnd = (n) => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) % n);
+  const pieces = ["", "a", "\r\n", "core-sw01#", "\x1b[K", "s", "Gi1/0/1 down\r\n", "%LINK-3-UPDOWN: x\r\n"];
+  for (const withRules of [true, false]) {
+    for (let round = 0; round < 30; round++) {
+      const t = fakeTerm();
+      const hl = new H.StreamHighlighter(t.write, () => (withRules ? rules : []), () => false);
+      const sent = [];
+      const done = [];
+      let all = "";
+      const n = 20 + rnd(60);
+      for (let i = 0; i < n; i++) {
+        const k = rnd(10);
+        const text = k < 7 ? pieces[rnd(pieces.length)] : k < 9 ? burst(1 + rnd(400), String(i)) : burst(3000 + rnd(3000), String(i));
+        all += text;
+        sent.push(all.length);
+        const at = i;
+        hl.push(text, () => {
+          // Todo el texto hasta este push ya llegó a la terminal, en orden.
+          const seen = strip(t.out.join(""));
+          assert.ok(seen.length >= sent[at] && seen.startsWith(all.slice(0, sent[at])), `aviso ${at} antes de su texto`);
+          done.push(at);
+        });
+        if (rnd(4) === 0) await sleep(rnd(3));
+      }
+      for (let i = 0; i < 500 && done.length < n; i++) await sleep(2);
+      assert.deepEqual(done, [...Array(n).keys()], `avisos completos y en orden (reglas: ${withRules})`);
+      assert.equal(strip(t.out.join("")), all, "mismo texto");
+      hl.dispose();
+    }
+  }
+  // Un fragmento vacío (solo parte de un carácter UTF-8) se confirma detrás de lo anterior.
+  {
+    const t = fakeTerm();
+    const hl = new H.StreamHighlighter(t.write, () => rules, () => false);
+    const order = [];
+    hl.push("show run\r\n", () => order.push(1));
+    hl.push("", () => order.push(2));
+    await sleep(5);
+    assert.deepEqual(order, [1, 2]);
+    hl.dispose();
+  }
+  // Una línea retenida (prompt sin salto) no se confirma hasta escribirse.
+  {
+    const t = fakeTerm();
+    const hl = new H.StreamHighlighter(t.write, () => rules, () => false);
+    let ok = false;
+    hl.push("Building configuration...", () => (ok = true));
+    await sleep(2);
+    assert.equal(ok, false, "retenida: aún no se confirma");
+    await sleep(30);
+    assert.equal(ok, true, "se confirma al escribirse");
+    hl.dispose();
+  }
+  // dispose(): los avisos pendientes no se cumplen.
+  {
+    const t = fakeTerm();
+    const hl = new H.StreamHighlighter(t.write, () => rules, () => false);
+    let called = 0;
+    hl.push(burst(20000), () => called++);
+    hl.dispose();
+    await sleep(30);
+    assert.equal(called, 0);
+  }
+  // Lotes: se envía al juntar ACK_BATCH; la suma enviada más lo pendiente es exacta.
+  {
+    const sent = [];
+    const a = ackBatcher((n) => sent.push(n));
+    let total = 0;
+    for (let i = 0; i < 5000; i++) {
+      const n = 1 + ((i * 7919) % 70000);
+      total += n;
+      a.add(n);
+    }
+    assert.ok(sent.length > 10 && sent.every((n) => n >= ACK_BATCH));
+    assert.equal(sent.reduce((x, y) => x + y, 0) + a.pending, total);
+    assert.ok(a.pending < ACK_BATCH);
+    // Debe quedar bajo la marca baja del backend (512 KB) para que lo no enviado nunca pause.
+    assert.ok(ACK_BATCH < 512 * 1024);
+  }
+}
+
 console.log("hlStream: ok");

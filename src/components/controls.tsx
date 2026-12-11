@@ -3,10 +3,44 @@
  * ayuda a los controles que contiene, así un interruptor o un segmentado se anuncia con el
  * nombre de la opción ("Cursor parpadeante, interruptor, activado") y no como un botón mudo.
  */
-import { createContext, isValidElement, useContext, useId, useRef } from "react";
+import { createContext, isValidElement, useContext, useEffect, useId, useRef, useState } from "react";
 import { stepIndex } from "../lib/kbNav";
+import { fold } from "../lib/settingsIndex";
 
 const RowContext = createContext<{ label?: string; hint?: string }>({});
+
+/**
+ * Fila que el buscador de Ajustes pide resaltar: `label` es el título de la fila y `nonce` cambia en cada
+ * petición (aunque sea la misma fila), para repetir el resaltado.
+ */
+export const SettingFocusContext = createContext<{ label: string; nonce: number } | null>(null);
+
+/**
+ * Resalta una fila cuando el buscador la elige: la lleva a la vista, la marca unos segundos con un contorno
+ * (no solo color) y pone el foco en su primer control para seguir con el teclado. Devuelve el `ref` de la
+ * fila y las clases del resaltado.
+ */
+export function useSettingFocus(label: string) {
+  const req = useContext(SettingFocusContext);
+  const ref = useRef<HTMLDivElement>(null);
+  const [on, setOn] = useState(false);
+  const mine = !!req && fold(req.label) === fold(label);
+  const nonce = mine ? req.nonce : 0;
+  useEffect(() => {
+    if (!nonce) return;
+    const el = ref.current;
+    if (!el) return;
+    el.scrollIntoView({ block: "center" });
+    el.querySelector<HTMLElement>('input, select, button, textarea, [role="switch"], [role="radio"]')?.focus({ preventScroll: true });
+    setOn(true);
+    const t = window.setTimeout(() => setOn(false), 2600);
+    return () => {
+      window.clearTimeout(t);
+      setOn(false);
+    };
+  }, [nonce]);
+  return { ref, className: on ? "rounded-md outline outline-2 outline-offset-4 outline-[var(--accent)] bg-selected" : "" };
+}
 
 /** Fila de ajuste: título, ayuda opcional y el control a la derecha. */
 export function Item({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
@@ -14,13 +48,15 @@ export function Item({ label, hint, children }: { label: string; hint?: string; 
   const labelId = `${id}-label`;
   const hintId = hint ? `${id}-hint` : undefined;
   const own = isValidElement(children) && (children.type === Switch || children.type === Segmented);
+  const focus = useSettingFocus(label);
   return (
     <RowContext.Provider value={{ label: labelId, hint: hintId }}>
-      <div className="flex items-center justify-between gap-4 min-h-8">
+      <div ref={focus.ref} className={`flex items-center justify-between gap-4 min-h-8 ${focus.className}`}>
         <div className="min-w-0">
           <div id={labelId}>{label}</div>
+          {/* La ayuda se muestra completa: cortarla a dos líneas dejaba fuera justo el dato útil. */}
           {hint && (
-            <div id={hintId} className="text-[11.5px] text-muted line-clamp-2 [overflow-wrap:anywhere]" title={hint}>
+            <div id={hintId} className="text-[11.5px] text-muted whitespace-normal [overflow-wrap:anywhere]">
               {hint}
             </div>
           )}

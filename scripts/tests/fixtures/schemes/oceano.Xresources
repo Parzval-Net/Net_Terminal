@@ -1,0 +1,22 @@
+! Archivo de ejemplo (datos ficticios)
+#define bg #101820
+#define fg #d5dbe3
+*.foreground: fg
+*.background: bg
+*.cursorColor: #6fa3e8
+*.color0: #1b2430
+*.color1: #e5707a
+*.color2: #7fc98f
+*.color3: #e0c070
+*.color4: #6fa3e8
+*.color5: #c08fe0
+*.color6: #63c7c0
+*.color7: #d5dbe3
+*.color8: #4b5a6e
+*.color9: #f28b94
+*.color10: #9be0a9
+*.color11: #f0d38c
+*.color12: #8fbcf5
+*.color13: #d6a9f0
+*.color14: #85ddd7
+*.color15: #f5f8fc

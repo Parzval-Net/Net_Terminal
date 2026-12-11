@@ -27,6 +27,9 @@ const DECISION: Record<string, string> = {
   solo_lectura: "Solo lectura",
   bloqueado: "Bloqueado",
   sin_aprobacion: "Sin aprobación",
+  invalido: "No válido (antes de preguntar)",
+  ventana_invalida: "Ventana no válida",
+  no_enviado: "Aprobado, no enviado",
   error: "Error",
 };
 
@@ -146,14 +149,29 @@ export function AiSettings({ settings: s, status, sessions = [], windows = [], o
       </Row>
       {!s.mcpApproval && (
         <p className="-mt-2 text-[11.5px] text-danger">
-          Sin aprobación, el agente puede ejecutar comandos en equipos remotos sin que lo veas antes. Úsalo solo en
-          laboratorio.
+          Sin aprobación, el agente puede ejecutar comandos y cambios de configuración en equipos remotos sin que lo
+          veas antes y sin límite de cantidad. Solo se sigue preguntando lo que puede cortar servicio. Úsalo solo en
+          laboratorio y activa el registro de auditoría para revisar después lo que hizo.
         </p>
       )}
 
       <Row label="Solo lectura" hint="El agente puede listar y leer, pero no enviar comandos ni abrir sesiones">
         <Switch checked={s.mcpReadOnly} onChange={(v) => onChange({ mcpReadOnly: v })} />
       </Row>
+
+      <Row
+        label="Acciones de agentes"
+        hint="Descubrir vecinos para Topología, ejecutar procedimientos guardados de CLI Lab y crear o ampliar notas. Siempre con aprobación"
+      >
+        <Switch checked={s.mcpActions} onChange={(v) => onChange({ mcpActions: v })} />
+      </Row>
+      {s.mcpActions && (
+        <p className="-mt-2 text-[11.5px] text-muted">
+          Se pide aprobación aunque «Aprobar cada comando» esté apagado. Los procedimientos y las notas requieren «Notas sin
+          protección»; un agente nunca crea ni modifica procedimientos, nunca toca notas protegidas ni salta a otros equipos. En solo
+          lectura estas acciones no existen.
+        </p>
+      )}
 
       <Row label="Sesiones visibles para agentes" hint="Qué conexiones y sesiones guardadas puede ver y usar un agente">
         <Segmented
