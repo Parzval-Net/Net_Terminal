@@ -149,8 +149,9 @@ export function AiSettings({ settings: s, status, sessions = [], windows = [], o
       </Row>
       {!s.mcpApproval && (
         <p className="-mt-2 text-[11.5px] text-danger">
-          Sin aprobación, el agente puede ejecutar comandos en equipos remotos sin que lo veas antes. Úsalo solo en
-          laboratorio.
+          Sin aprobación, el agente puede ejecutar comandos y cambios de configuración en equipos remotos sin que lo
+          veas antes y sin límite de cantidad. Solo se sigue preguntando lo que puede cortar servicio. Úsalo solo en
+          laboratorio y activa el registro de auditoría para revisar después lo que hizo.
         </p>
       )}
 

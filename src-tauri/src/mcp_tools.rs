@@ -125,7 +125,6 @@ pub trait Host {
     fn busy(&self, id: &str) -> bool;
     /// Queda cupo para enviar un cambio sin diálogo (política «Aprobar cada comando» apagada); si no,
     /// se pregunta. Acota lo que el registro principal de auditoría crece sin decisión del usuario.
-    fn unapproved_ok(&self) -> bool;
     fn data_dir(&self) -> PathBuf;
     fn logs_dir(&self) -> PathBuf;
     fn notes_dir(&self) -> PathBuf;
@@ -1165,9 +1164,9 @@ fn gate_with(ctx: &Ctx, host: &dyn Host, tool: &str, info: &ConnInfo, session: &
         let risk = host.query_ui("risk", json!({ "command": command })).and_then(|v| v.as_str().map(str::to_string));
         // Sin la política igual se pregunta lo que puede cortar servicio, como en scripts, difusión
         // y Notas; también si la interfaz no clasificó el comando (no se sabe qué riesgo tiene).
-        // Una consulta va al archivo de lecturas; un cambio, al registro principal, con tope por hora
-        // (pasado el tope se pregunta: miles de cambios sin diálogo no rotan fuera lo aprobado).
-        if risk.as_deref() == Some("read") || (risk.as_deref() == Some("change") && host.unapproved_ok()) {
+        // Una consulta va al archivo de lecturas; un cambio, al registro principal, sin tope: el usuario
+        // lo aceptó al apagar la política (Ajustes lo advierte).
+        if matches!(risk.as_deref(), Some("read" | "change")) {
             audit(ctx, host, tool, Some(&info.id), Some(&info.name), Some(command), risk.as_deref(), "sin_aprobacion");
             return Ok(risk);
         }
@@ -2266,8 +2265,6 @@ pub(crate) mod testhost {
         pub conns: Vec<(ConnInfo, Session)>,
         pub history: HashMap<String, String>,
         pub busy: Vec<String>,
-        /// Cambios que aún puede enviar sin diálogo (tope por hora simulado).
-        pub unapproved_left: Mutex<usize>,
         pub verdict: Mutex<Verdict>,
         pub asked: Mutex<Vec<(String, String)>>,
         pub sent: Mutex<Vec<(String, String)>>,
@@ -2393,7 +2390,6 @@ pub(crate) mod testhost {
                 conns,
                 history,
                 busy: vec![],
-                unapproved_left: Mutex::new(usize::MAX),
                 verdict: Mutex::new(Verdict { kind: VerdictKind::Approved, risk: Some("read".into()) }),
                 asked: Mutex::new(vec![]),
                 sent: Mutex::new(vec![]),
@@ -2433,14 +2429,6 @@ pub(crate) mod testhost {
         }
         fn busy(&self, id: &str) -> bool {
             self.busy.iter().any(|b| b == id) || (self.script_on_ask && !self.asked.lock().unwrap().is_empty())
-        }
-        fn unapproved_ok(&self) -> bool {
-            let mut n = self.unapproved_left.lock().unwrap();
-            if *n == 0 {
-                return false;
-            }
-            *n -= 1;
-            true
         }
         fn data_dir(&self) -> PathBuf {
             self.dir.clone()
@@ -2953,23 +2941,21 @@ mod tests {
         let _ = std::fs::remove_dir_all(&outside);
     }
 
-    /// N1: con «Aprobar cada comando» apagado, los cambios sin diálogo tienen tope; pasado, se pregunta.
+    /// Con «Aprobar cada comando» apagado, los cambios se envían sin diálogo y sin tope, y quedan en el
+    /// registro principal; lo que puede cortar servicio se sigue preguntando.
     #[test]
-    fn unapproved_changes_are_capped_then_asked() {
+    fn unapproved_changes_have_no_cap_but_disruptive_still_asks() {
         let mut h = FakeHost::new();
         h.risk = "change";
-        *h.unapproved_left.lock().unwrap() = 1;
         let lax = McpConfig { require_approval: false, ..cfg() };
-        call_ok(&lax, &h, "run_command", json!({ "connection_id": "t1#1", "command": "vlan 20" }));
+        for i in 0..300 {
+            call_ok(&lax, &h, "run_command", json!({ "connection_id": "t1#1", "command": format!("vlan {i}") }));
+        }
         assert!(h.asked.lock().unwrap().is_empty());
         assert_eq!(h.audits.lock().unwrap().last().unwrap()["decision"], "sin_aprobacion");
-        call_ok(&lax, &h, "run_command", json!({ "connection_id": "t1#1", "command": "vlan 21" }));
-        assert_eq!(h.asked.lock().unwrap().len(), 1, "agotado el tope, se pregunta");
-        assert_eq!(h.audits.lock().unwrap().last().unwrap()["decision"], "aprobado");
-        // Las consultas no gastan el tope (van al archivo de lecturas).
-        h.risk = "read";
-        call_ok(&lax, &h, "run_command", json!({ "connection_id": "t1#1", "command": "show clock" }));
-        assert_eq!(h.asked.lock().unwrap().len(), 1);
+        h.risk = "disruptive";
+        call_ok(&lax, &h, "run_command", json!({ "connection_id": "t1#1", "command": "reload" }));
+        assert_eq!(h.asked.lock().unwrap().len(), 1, "lo disruptivo se pregunta igual");
     }
 
     #[test]
@@ -3328,9 +3314,6 @@ mod tests {
         }
         fn busy(&self, id: &str) -> bool {
             self.0.busy(id)
-        }
-        fn unapproved_ok(&self) -> bool {
-            self.0.unapproved_ok()
         }
         fn data_dir(&self) -> PathBuf {
             self.0.data_dir()

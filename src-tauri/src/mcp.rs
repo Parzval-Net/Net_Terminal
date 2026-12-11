@@ -187,8 +187,6 @@ pub struct McpServer {
     approvals: Mutex<HashMap<String, Pending>>,
     queries: Mutex<HashMap<String, Sender<Value>>>,
     clients: Mutex<HashMap<String, (Client, Instant)>>,
-    /// Cambios enviados sin diálogo en la última hora (tope `mcp_audit::UNAPPROVED_PER_HOUR`).
-    unapproved: Mutex<crate::mcp_audit::Budget>,
 }
 
 #[derive(Serialize, Clone)]
@@ -1082,12 +1080,6 @@ impl Host for AppHost {
 
     fn ask(&self, req: &ApprovalReq) -> Verdict {
         self.state().mcp.ask(&self.app, req)
-    }
-
-    fn unapproved_ok(&self) -> bool {
-        let state = self.state();
-        let mut b = state.mcp.unapproved.lock().unwrap_or_else(|e| e.into_inner());
-        b.take(Instant::now(), crate::mcp_audit::UNAPPROVED_PER_HOUR, Duration::from_secs(3600))
     }
 
     fn send(&self, id: &str, data: &str, wait: Duration) -> Result<String, String> {

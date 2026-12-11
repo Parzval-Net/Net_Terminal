@@ -166,33 +166,11 @@ pub const READS_DIR: &str = "lecturas";
 /// de consulta enviados con «Aprobar cada comando» apagado). Así, miles de llamadas no rotan fuera del
 /// registro principal los comandos aprobados. Al principal van las decisiones del usuario (aprobado,
 /// rechazado, ventana, tiempo agotado de un diálogo mostrado, aprobado pero no enviado) y los cambios
-/// enviados sin aprobación, que tienen su propio tope por hora (`UNAPPROVED_PER_HOUR`).
+/// enviados sin aprobación: con «Aprobar cada comando» apagado no tienen tope (decisión del usuario,
+/// advertida en Ajustes), así que un volumen alto de cambios sí puede rotar el registro principal.
 pub fn is_read(ev: &Event) -> bool {
     matches!(ev.decision, "lectura" | "error" | "invalido" | "bloqueado" | "solo_lectura" | "ventana_invalida")
         || (ev.decision == "sin_aprobacion" && ev.risk == Some("read"))
-}
-
-/// Cambios que un agente puede enviar sin diálogo (con «Aprobar cada comando» apagado) por hora, entre
-/// todos los clientes: pasado el tope se pregunta al usuario. Acota cuánto puede crecer el registro
-/// principal sin una decisión del usuario (≈ 120 × 2,3 KB por hora; rotar los 4 MB tomaría horas).
-pub const UNAPPROVED_PER_HOUR: usize = 120;
-
-/// Ventana deslizante de eventos (tope por período).
-#[derive(Default)]
-pub struct Budget(std::collections::VecDeque<std::time::Instant>);
-
-impl Budget {
-    /// Cuenta un evento si queda cupo en el período; false si se agotó.
-    pub fn take(&mut self, now: std::time::Instant, max: usize, period: std::time::Duration) -> bool {
-        while self.0.front().is_some_and(|t| now.saturating_duration_since(*t) >= period) {
-            self.0.pop_front();
-        }
-        if self.0.len() >= max {
-            return false;
-        }
-        self.0.push_back(now);
-        true
-    }
 }
 
 /// Agrega un evento de lectura en su archivo aparte (mismo formato, tope y permisos).
@@ -322,7 +300,7 @@ mod tests {
     }
 
     /// N1: nada que un agente pueda producir sin una decisión del usuario va al registro principal
-    /// (salvo los cambios sin aprobación, con su tope por hora).
+    /// (salvo los cambios enviados sin aprobación, que el usuario habilitó al apagar la política).
     #[test]
     fn what_an_agent_triggers_alone_never_reaches_the_main_log() {
         for d in ["lectura", "error", "invalido", "bloqueado", "solo_lectura", "ventana_invalida"] {
@@ -348,17 +326,6 @@ mod tests {
         }
         assert_eq!(fs::read(dir(&data).join(FILE)).unwrap(), before);
         let _ = fs::remove_dir_all(&data);
-    }
-
-    #[test]
-    fn budget_caps_events_per_period() {
-        let mut b = Budget::default();
-        let t0 = std::time::Instant::now();
-        let hour = std::time::Duration::from_secs(3600);
-        assert!((0..3).all(|_| b.take(t0, 3, hour)));
-        assert!(!b.take(t0, 3, hour), "agotado");
-        assert!(!b.take(t0 + std::time::Duration::from_secs(3599), 3, hour));
-        assert!(b.take(t0 + hour, 3, hour), "se libera al pasar el período");
     }
 
     /// Miles de lecturas rotan solo su propio archivo: el registro de comandos queda intacto.
