@@ -14,6 +14,7 @@ mod filexfer;
 mod ftpclient;
 mod ftpserver;
 mod history;
+mod idmigrate;
 mod importers;
 mod logfile;
 mod logsearch;
@@ -1448,6 +1449,9 @@ pub(crate) fn flush_on_exit(app: &tauri::AppHandle) {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     extend_path();
+    let context = tauri::generate_context!();
+    // Antes del Builder: la ventana (y su localStorage) se crea antes que `setup`.
+    let migration = idmigrate::run(&context.config().identifier, session_store::is_portable());
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_clipboard_manager::init())
@@ -1471,7 +1475,7 @@ pub fn run() {
                 }
             }
         })
-        .setup(|app| {
+        .setup(move |app| {
             // Un error de `setup` hace fallar `build` y, con panic=abort, la app se cerraba sin
             // aviso. Sin menú la app funciona igual: el error se registra y se sigue.
             #[cfg(target_os = "macos")]
@@ -1485,7 +1489,9 @@ pub fn run() {
                 std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")),
                 std::env::temp_dir(),
             );
-            if let Some(text) = warning {
+            // Si la copia de datos del identifier anterior falló, se sigue con esa carpeta.
+            let os_dir = migration.use_old.unwrap_or(os_dir);
+            if let Some(text) = warning.or(migration.warning) {
                 eprintln!("NetTerminal: {text}");
                 use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
                 app.dialog().message(text).title("NetTerminal").kind(MessageDialogKind::Warning).show(|_| {});
@@ -1709,7 +1715,7 @@ pub fn run() {
             ftpclient::ftp_get,
             ftpclient::ftp_put
         ])
-        .build(tauri::generate_context!());
+        .build(context);
     // Sin `expect`: con panic=abort un fallo al iniciar (WebView, ventana) cerraba la app sin
     // ningún mensaje. Se registra y se termina con código de error.
     let app = match app {

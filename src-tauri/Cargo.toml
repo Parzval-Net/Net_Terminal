@@ -64,6 +64,8 @@ rustls-platform-verifier = "0.7"
 # TCP keepalive de Telnet/TCP con tiempo e intervalo propios (std no los expone). Es el mismo
 # socket2 0.6 que ya traen hyper-util/reqwest: no agrega crates.
 socket2 = "0.6"
+# Carpetas del sistema antes de crear la app (cambio de identifier): el mismo dirs 7 que usa tauri.
+dirs = "7"
 
 # termios de la PTY local (carácter de borrado para SSH); ya venía con portable-pty.
 [target.'cfg(unix)'.dependencies]
