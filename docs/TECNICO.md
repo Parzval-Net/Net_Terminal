@@ -946,6 +946,25 @@ Protege a xterm mientras el usuario mira la terminal. xterm procesa entre 5 y 65
 - Vistas en chunks propios: usar `lazyView` (`src/lib/lazyView.tsx`), no `React.lazy` con `Suspense`, que retiene hasta 300 ms el contenido aunque ya esté descargado; agregarlas a la precarga en reposo (`LAZY_DIALOGS` en `App.tsx` o `preloadTools` en `ToolsView.tsx`).
 - Una prueba de rendimiento manual al tocar Topología: con `?scene=topology-big` (400 equipos) del backend simulado, arrastrar un equipo debe volver a dibujar solo sus enlaces y él (≈2 `LinkView` y 1 `NodeView` por movimiento) y el zoom y el arrastre del fondo no deben dibujar ninguna capa del mapa.
 
+### Identifier y carpeta de datos
+
+Hasta la 0.9.30 el identifier era `cl.netterminal.app`. macOS trata como aplicación toda carpeta terminada en `.app`, así que las carpetas de datos aparecían como apps dañadas. Ahora es `cl.netterminal.desktop`. Código: `src-tauri/src/idmigrate.rs`; pruebas: `cargo test idmigrate`.
+
+| Sistema | Datos | Almacenamiento del webview |
+| --- | --- | --- |
+| macOS | `~/Library/Application Support/<identifier>` | `~/Library/WebKit/<identifier>` |
+| Windows | `%APPDATA%\<identifier>` | `%LOCALAPPDATA%\<identifier>` |
+| Linux | `~/.config/<identifier>` | `~/.local/share/<identifier>` |
+
+- **Copia al primer arranque.** Si la carpeta nueva no existe o está vacía, se copia la anterior antes de crear la ventana. La anterior no se modifica ni se borra. Si la nueva ya tiene contenido, no se toca.
+- **Todo o nada.** La copia se arma en `<carpeta nueva>.migrando-<uuid>` y se renombra al final. Una copia interrumpida se limpia en un arranque posterior, pasada 1 hora.
+- **Si falla la copia de los datos** (disco lleno, permisos), la app avisa, sigue usando la carpeta anterior y reintenta en el próximo arranque. Si falla la del webview, solo se pierden preferencias de la ventana y el historial de sugerencias.
+- **Qué no se copia.** El ícono y `.DS_Store` del Finder, las cachés del webview y las preferencias de macOS (`~/Library/Preferences`). En modo portable no se copian datos: viven en `data/`.
+- **Rutas absolutas.** Una carpeta de logs elegida a mano dentro de la carpeta anterior se sigue usando ahí. Revísala antes de borrar la anterior.
+- **Volver a la 0.9.30 o anterior.** Esa versión abre la carpeta anterior, sin los cambios hechos después de la copia.
+- **Borrar la carpeta anterior** es manual. Contiene la bóveda y las sesiones; el desinstalador de Windows solo borra la carpeta nueva. Si se borra la nueva y queda la anterior, el siguiente arranque la copia otra vez.
+- **Sin cambios:** el llavero usa el servicio fijo `NetTerminal`, el updater no usa el identifier y el instalador de Windows conserva fabricante y claves de registro porque el segundo segmento sigue siendo `netterminal`.
+
 ### Versión de esquema y respaldos de datos
 
 Los datos del usuario son JSON sin cambios de formato: una versión anterior de la app abre los mismos archivos. Todo lo nuevo es aditivo (un campo y archivos de respaldo junto a los datos). Código: `src-tauri/src/datafiles.rs` (versión, migraciones, respaldos, validación) y `src/lib/settings.ts` (pasos de la interfaz y avisos).
